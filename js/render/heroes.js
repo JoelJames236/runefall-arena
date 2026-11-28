@@ -89,7 +89,7 @@ LOOKS['necromancer:curser'] = { ...LOOKS.necromancer, tint: [0.15, 0.1, 0.2], gl
 LOOKS['druid:feral'] = { ...LOOKS.druid, weapons: [] };
 // Dread Knight (Risen): pale undead knight in dark plate, two frost runeblades / a blood-runed greatsword
 LOOKS.dreadknight = { outfit: 'Male_Ranger', head: 'Superhero_Male_FullBody', hair: [], hide: ['Head_Hood', 'Acc_Pauldron'],
-  tint: [0.16, 0.2, 0.3], tintAmt: 0.8, skinTint: [0.7, 0.76, 0.84], scale: 1.07, weapons: ['runesword', 'runeswordL'], idle: 'Sword_Idle', glow: 0x7ad0ff, race: 'undead', hunch: 0 }; // Risen: upright, no undead stoop
+  tint: [0.16, 0.2, 0.3], tintAmt: 0.8, skinTint: [0.7, 0.76, 0.84], scale: 1.07, weapons: ['runesword', 'runeswordL'], idle: 'Sword_Idle', glow: 0x7ad0ff, race: 'undead', hunch: 0, genLift: 0.12 }; // Risen: upright, no undead stoop
 LOOKS['dreadknight:blood'] = { ...LOOKS.dreadknight, weapons: ['greatsword'], tint: [0.22, 0.07, 0.09], glow: 0xff3a4a };
 // undead summons (minions)
 LOOKS.ghoul = { outfit: 'Male_Peasant', head: 'Superhero_Male_FullBody', hair: [], hide: [], tint: [0.2, 0.24, 0.16], tintAmt: 0.8, skinTint: [0.5, 0.6, 0.42], scale: 0.95, weapons: [], idle: 'Zombie_Idle_Loop', walk: 'Zombie_Walk_Fwd_Loop', noArmor: true, race: 'undead' };
@@ -103,7 +103,7 @@ const ACTIONS = {
   // basic attacks: motions made with Tripo's AI animation for each weapon (attack-anims.js); a list alternates
   attack: { 'berserker:executioner': ['axe2h', 'sweep2h'], 'warrior:arms': ['axe2h', 'sweep2h'], paladin: ['smash2h', 'axe2h'], 'paladin:protection': ['sword_fore', 'sword_back'],
     'shaman:enhancement': ['chop_r', 'chop_l'], berserker: ['chop_r', 'chop_l'], warrior: ['chop_r', 'sword_back'], rogue: ['stab_r', 'hook_l'], mage: ['wand'], priest: ['scepter'], shaman: ['scepter'],
-    hunter: ['bow'], necromancer: ['staff'], druid: ['staff'], dreadknight: ['chop_r', 'chop_l'], 'dreadknight:blood': ['axe2h', 'sweep2h'], ghoul: ['Zombie_Scratch'], abomination: ['Zombie_Scratch'], gorilla: ['Punch_Jab', 'Punch_Cross'] },
+    hunter: ['bow'], necromancer: ['staff'], druid: ['staff'], dreadknight: ['chop_r', 'chop_l'], 'dreadknight:blood': ['axe2h'], ghoul: ['Zombie_Scratch'], abomination: ['Zombie_Scratch'], gorilla: ['Punch_Jab', 'Punch_Cross'] },
   slash: { any: ['Sword_Regular_A', 'Sword_Regular_B'], rogue: ['Punch_Cross'] },
   stab: { any: ['Punch_Cross', 'Punch_Jab'] },
   finisher: { any: ['Sword_Attack'], rogue: ['Melee_Hook'], berserker: ['Sword_Regular_C'], paladin: ['Sword_Regular_C'], 'paladin:protection': ['Sword_Attack'], 'berserker:executioner': ['Sword_Attack'], 'warrior:arms': ['Sword_Attack'] },
@@ -725,6 +725,7 @@ export class Character {
     for (const [s, t] of Object.entries(champ.A.map)) { const b = byLc[t]; if (b) { this.bones[s] = b; if (s === 'head') this.bones.Head = b; } }
     if (byLc.head) this.bones.Head = byLc.head;
     body.scale.setScalar(champ.fit * look.scale * (RACE_HEIGHT[this.race] || 1));
+    if (look.genLift) body.position.y += look.genLift; // generated model whose feet sink into the floor in the idle
     this.retarget = champ.A; this.clipCache = champ.clips; this.champ = champ;
     this.generated = true;
     if (champ.remodel) {
