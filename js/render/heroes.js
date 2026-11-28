@@ -17,7 +17,7 @@ import { applyRace, RACES, RACE_OF } from './races.js';
 import { consolidate } from './consolidate.js';
 import { CHAMPION_MODELS, RACE_HEIGHT, championModel, loadChampion, setRetargetSource, analyse, retargetClip } from './champions.js';
 import { preloadCreatures } from './creatures.js';
-import { loadAttackAnims, ANIM_CLIPS, RAW_CLIPS, ATTACK_ANIMS, animSource, loadManifest, MANIFEST_CLIPS, MANIFEST_RAW, clipMeta, clipSource, attacksFor, idleFor, resolveClip, abilityClips } from './attack-anims.js';
+import { loadAttackAnims, ANIM_CLIPS, RAW_CLIPS, ATTACK_ANIMS, animSource, loadManifest, MANIFEST, MANIFEST_CLIPS, MANIFEST_RAW, clipMeta, clipSource, attacksFor, idleFor, resolveClip, abilityEntry, setOf, setIsOn, clipOn } from './attack-anims.js';
 import { BowRig, bowEvents } from './bow.js';
 import { GunAim, gunEvents } from './gun.js';
 export { ANIM_CLIPS }; // for the test harness (cut times)
@@ -50,7 +50,7 @@ const LOOKS = {
     tint: [0.12, 0.18, 0.48], tintAmt: 0.82, skinTint: ELF_SKIN, scale: 1.0, weapons: ['frostwand', 'tome'], idle: 'Idle_Loop', glow: 0x7fd0ff },
   // Human rogue: hooded black leathers
   rogue: { outfit: 'Female_Ranger', head: 'Superhero_Female_FullBody', hair: [], hide: ['Head_Hood', 'Acc_Pauldron'],
-    tint: [0.12, 0.1, 0.15], tintAmt: 0.85, skinTint: [0.95, 0.86, 0.8], scale: 0.98, weapons: ['fang', 'fangL'], idle: 'Crouch_Idle_Loop' },
+    tint: [0.12, 0.1, 0.15], tintAmt: 0.85, skinTint: [0.95, 0.86, 0.8], scale: 0.98, weapons: ['fang', 'fangL'], idle: 'Sword_Idle' },
   // Orc warrior: green skin, heavy black-iron plate, cleaver and spiked round shield
   warrior: { outfit: 'Male_Ranger', head: 'Superhero_Male_FullBody', hair: [], hide: ['Head_Hood', 'Acc_Pauldron'],
     tint: [0.2, 0.17, 0.15], tintAmt: 0.75, skinTint: ORC_SKIN, scale: 1.08, weapons: ['orcaxe', 'orcshield'], idle: 'Idle_Shield_Loop' },
@@ -104,17 +104,37 @@ const ACTIONS = {
   attack: { 'berserker:executioner': ['axe2h', 'sweep2h'], 'warrior:arms': ['axe2h', 'sweep2h'], paladin: ['smash2h', 'axe2h'], 'paladin:protection': ['sword_fore', 'sword_back'],
     'shaman:enhancement': ['chop_r', 'chop_l'], berserker: ['chop_r', 'chop_l'], warrior: ['chop_r', 'sword_back'], rogue: ['stab_r', 'hook_l'], mage: ['wand'], priest: ['scepter'], shaman: ['scepter'],
     hunter: ['bow'], necromancer: ['staff'], druid: ['staff'], dreadknight: ['chop_r', 'chop_l'], 'dreadknight:blood': ['axe2h'], ghoul: ['Zombie_Scratch'], abomination: ['Zombie_Scratch'], gorilla: ['Punch_Jab', 'Punch_Cross'] },
-  slash: { any: ['Sword_Regular_A', 'Sword_Regular_B'], rogue: ['Punch_Cross'] },
+  slash: { any: ['Sword_Regular_A', 'Sword_Regular_B'] },
   stab: { any: ['Punch_Cross', 'Punch_Jab'] },
-  finisher: { any: ['Sword_Attack'], rogue: ['Melee_Hook'], berserker: ['Sword_Regular_C'], paladin: ['Sword_Regular_C'], 'paladin:protection': ['Sword_Attack'], 'berserker:executioner': ['Sword_Attack'], 'warrior:arms': ['Sword_Attack'] },
-  bash: { any: ['Shield_OneShot'], rogue: ['Melee_Hook'] },
+  finisher: { any: ['Sword_Attack'], rogue: ['Melee_Hook'], berserker: ['Sword_Regular_C'], paladin: ['Sword_Regular_C'], 'berserker:executioner': ['Sword_Attack'], 'warrior:arms': ['Sword_Attack'] },
+  bash: { any: ['Shield_OneShot'] },
   release: { any: ['Spell_Simple_Shoot'] },
   raise: { any: ['Spell_Simple_Shoot'], berserker: ['Punch_Cross'] },
   slam: { any: ['Sword_Attack'], shaman: ['OverhandThrow'], berserker: ['OverhandThrow'], 'berserker:executioner': ['Sword_Regular_C'] },
   dash: { any: ['Roll'], full: true },
   charge: { any: ['Shield_Dash'], berserker: ['Sword_Dash'], full: true },
-  flinch: { any: ['Hit_Chest'] },
 };
+// (05 §10.5: rogues never slash or bash, the shield paladin has no finisher; 'flinch' is hit(1) in play())
+
+// ------------------------------------------------------------------ animation states (docs/remodel/05 §4–§6)
+// Every state below plays its remodel clip once that clip has loaded (and, for a stance set's clips, once the set is
+// on: attack-anims.js clipOn); until then the state looks exactly as it did before the remodel.
+// Buff names the sim gives its crowd control (forms.js reads the same names): stuns that knock down, the Freezing
+// Trap's block of ice (the pose holds: cm_frozen, no clip), Glacial Nova's frost root (the legs hold).
+const KNOCKDOWN = new Set(['Knocked Down', 'Quaked', 'Meteor Strike']);
+const FROZEN_SOLID = 'Frozen Trap', FROZEN_ROOT = 'Frozen';
+const TEMPEST_AB = { 'Steel Tempest': 'steel_tempest', Bladestorm: 'bladestorm' }; // tempest buff → the ability whose `loop` spins
+const WALK_BELOW = 0.45, SPRINT_ABOVE = 1.12;   // locomotion speed (share of the class's run speed): walk / sprint clips
+const TURN_AT = 50 * Math.PI / 180;            // standing: a facing change this big plays cm_turn_l / _r
+const FALL_AFTER = 0.8, HEAVY_FALL = 2.5;      // s airborne before cm_jump_air becomes cm_fall; m of fall for cm_land_heavy
+const HEAVY_HIT = 0.12;                        // share of max HP: a blow at least this big (or a crit) plays cm_hit_heavy
+const GROUND_TOL = 0.10;  // feet grounding: a champion whose own idle puts its lowest foot vertex deeper than this into
+                          // the floor is lifted by the excess (every champion right today sinks its toes 2–9 cm: unmoved)
+const GROUND_IDS = ['cm_death_front', 'cm_death_back', 'cm_death_heavy', 'cm_knockdown', 'cm_down_loop', 'cm_getup', 'cm_defeat', 'cm_land_heavy'];
+const NO_LIB = () => false;  // resolveClip: manifest clips only (a library fallback means "not shipped")
+const NONE = [];
+const wrapA = a => Math.atan2(Math.sin(a), Math.cos(a));
+const buffNamed = (buffs, name, type) => { for (let i = 0; i < buffs.length; i++) if (buffs[i].name === name && (!type || buffs[i].type === type)) return true; return false; };
 
 // the library clips basic attacks used before (and still use when assets/models/anims/attacks.json can't load)
 const ATTACK_FALLBACK = { 'berserker:executioner': ['TreeChopping_Loop'], 'warrior:arms': ['TreeChopping_Loop'], paladin: ['TreeChopping_Loop'], 'paladin:protection': ['Sword_Regular_A', 'Sword_Regular_B'],
@@ -543,13 +563,36 @@ function solveGrip(wp, bone, gp, bones) {
   wp.scale.set(1 / s.x, 1 / s.y, 1 / s.z);
 }
 
+// ------------------------------------------------------------------ grounding (05 §10 QA fixes)
+// The lowest point of a champion over a clip, measured on its own skinned mesh: feet (foot / ball / toe joints) and the
+// rest of the body (no items: their vertices sit on socket joints). Vertex picks are cached per geometry, the body
+// thinned to ~3000 vertices; clones share the geometry.
+const FOOT_RE = /^(foot|ball|toe)/i, BODY_RE = /^(pelvis|spine|neck|head|clavicle|upperarm|lowerarm|hand|thigh|calf|index|middle|ring|pinky|thumb)/i;
+const GVERTS = new WeakMap(), GCURVES = {}; // geometry → { feet, body }; code-built bodies' clip lifts by look
+function groundVerts(mesh) {
+  let s = GVERTS.get(mesh.geometry); if (s) return s;
+  const kind = mesh.skeleton.bones.map(b => (FOOT_RE.test(b.name) ? 1 : BODY_RE.test(b.name) ? 2 : 0));
+  const si = mesh.geometry.attributes.skinIndex, sw = mesh.geometry.attributes.skinWeight, feet = [], body = [];
+  const n = si ? si.count : 0, step = Math.max(1, Math.floor(n / 3000));
+  for (let v = 0; v < n; v++) {
+    let best = 0, bw = -1; for (let k = 0; k < 4; k++) { const w = sw.getComponent(v, k); if (w > bw) { bw = w; best = si.getComponent(v, k); } }
+    const k = kind[best]; if (k === 1) feet.push(v); else if (k === 2 && v % step === 0) body.push(v);
+  }
+  s = { feet: Int32Array.from(feet), body: Int32Array.from(body) }; GVERTS.set(mesh.geometry, s);
+  return s;
+}
+const _gp = new THREE.Vector3();
+
 // ------------------------------------------------------------------ champion
 export class Character {
   constructor(cls, spec) {
     const lookKey = spec && LOOKS[cls + ':' + spec] ? cls + ':' + spec : cls;
     const look = LOOKS[lookKey] || LOOKS.warrior;
     this.cls = cls; this.spec = spec; this.lookKey = lookKey; this.look = look;
-    this.idle = idleFor(cls, spec, { has }) || look.idle; // the stance set's idle (animation manifest), else the look's
+    // stance set (manifest `sets`) and whether it is on (its idle + an attack have shipped): a set's clips play only then
+    this.set = setOf(cls, spec); this.liveSet = this.set && setIsOn(this.set) ? this.set : null;
+    this.on = id => clipOn(id, this.liveSet);
+    this.idle = idleFor(cls, spec, { has, on: this.on }) || look.idle; // the stance set's idle (animation manifest), else the look's
     this.act = null; this.opacity = 1; this.time = Math.random() * 10; this.side = 0;
     this.root = new THREE.Group();
     // a generated model for this spec (champions.js) replaces body, race and code armor
@@ -632,6 +675,10 @@ export class Character {
     // class armor, fitted to this body in the same rest pose
     this.armor = (look.noArmor || champ) ? null : equipArmor(this, cls, makeMaterials(TEX), spec);
     rest.stop(); this.mixer0.uncacheRoot(body); this.mixer0 = null;
+    if (this.generated) this.groundFeet(); // stand on the floor in its own idle (a generated body can sink: the orc's toes 16 cm)
+    // a stance's own hand pose without items (manifest `hands`: Druid Feral's humanoid holds dw_idle with claws)
+    const hp = this.liveSet && MANIFEST.hands && MANIFEST.hands[cls + ':' + validSpec(cls, spec)];
+    if (hp && this.hands && HAND_POSES[hp]) for (const s of ['r', 'l']) if (!this.handWant?.[s]) { this.setHandPose(s, hp); (this.handWant ||= {})[s] = hp; }
     if (look.halo) {
       const ring = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.008, 6, 40), glowMat(0xffe2a0, 2.5));
       const glowR = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.03, 6, 40), addGlow(0xffd27a, 0.22));
@@ -652,14 +699,18 @@ export class Character {
     // every champion of that spec); only code-built extras are folded.
     let keep; if (this.assembled) { keep = new Set(); body.traverse(o => { if (o.isSkinnedMesh) keep.add(o); }); }
     this.drawGroups = consolidate(this, keep);
-    this.root.traverse(o => { if (o.material) { const ms = Array.isArray(o.material) ? o.material : [o.material]; for (const mm of ms) if (!this.materials.includes(mm)) { mm.userData.baseOpacity = mm.opacity; mm.userData.baseTransparent = mm.transparent; this.materials.push(mm); if (!mm.transparent) addRim(mm); } } });
+    this.root.traverse(o => { if (o.material) { const ms = Array.isArray(o.material) ? o.material : [o.material]; for (const mm of ms) if (!this.materials.includes(mm)) { mm.userData.baseOpacity = mm.opacity; mm.userData.baseTransparent = mm.transparent; this.materials.push(mm); if (!mm.transparent && !this.generated) addRim(mm); } } });
 
     // ---- animation
     this.mixer = new THREE.AnimationMixer(body);
     this.actions = {};
-    this.loco = { name: null, prev: null, fade: 1 };
+    this.loco = { name: null, prev: null, fade: 1 }; // the dominant locomotion clip (bow.js, the IK and the grips read it)
+    this.lw = new Map();  // locomotion layer: clip → { w, tgt, rate, once, sync, up } (crossfaded; see locoTo)
+    this.phase = 0; this.dPhase = 0; this.fadeDur = 0.2; // shared phase (0..1) of a direction blend's members
     this.cur = null;   // active one-shot { kind, name, t, dur, full, weight }
     this.deadT = 0; this.vic = false; this.hitT = 0; this.hitBig = 0;
+    this.sides = {}; // attack / ability alternation counters, one per action kind (05 §10.2)
+    for (const id of GROUND_IDS) if (this.on(id)) this.groundCurve(id); // lying clips: measured now, not on the first death
     const W = this.weapons, tipOf = k => W[k] && (W[k].userData.tip || W[k]);
     this.focus = ['frostwand', 'firewand', 'stormmace', 'relic', 'archstaff', 'flamestaff', 'sunhammer', 'holysword', 'cleaver', 'sunmace', 'fireOrb', 'bonestaff', 'druidstaff', 'blunderbuss', 'crossbow', 'bow', 'longbow', 'orcaxe', 'stormaxe', 'runesword', 'greatsword', 'warAxe', 'greatAxe', 'fang'].map(tipOf).find(Boolean) || this.bones.hand_r;
     this.tipR = ['orcaxe', 'frostwand', 'firewand', 'stormmace', 'runesword', 'sunhammer', 'holysword', 'cleaver', 'greatsword', 'warAxe', 'greatAxe', 'fang', 'stormaxe', 'sunmace', 'archstaff', 'bonestaff', 'druidstaff', 'blunderbuss'].map(k => W[k]?.userData.tip).find(Boolean);
@@ -1065,11 +1116,37 @@ export class Character {
     return a;
   }
 
-  setLoco(name, fade = 0.18) {
-    if (this.loco.name === name || !this.clip(name)) return;
-    this.loco.prev = this.loco.name; this.loco.name = name; this.loco.fade = fade > 0 ? 0 : 1; this.loco.fadeDur = fade;
-    const lo = this.action(name, 'lower'), up = this.action(name, 'upper'); this.loco.a = up; // (its time: the IK's markers)
-    lo.time = up.time = (this.loco.prev && this.actions[this.loco.prev + ':lower']) ? (this.actions[this.loco.prev + ':lower'].time / this.clip(this.loco.prev).full.duration) * this.clip(name).full.duration : 0;
+  setLoco(name, fade = 0.18) { this.locoTo({ members: [[name, 1, 1]], fade }); }
+
+  // The locomotion layer (05 §5.1–5.2) moves toward pose P = { members: [[clip, weight, rate]], fade, once, sync, up }:
+  // every clip's weight goes linearly to its target in `fade` s (normalised, so they always sum to 1). A clip that comes
+  // in starts at the old leading clip's normalised time (the stride's phase carries over), a one-shot (`once`: a death,
+  // a getup) at its start; `sync` members (a direction blend) share one phase; `up`: the clip whose upper body plays
+  // over these legs (a stance's run arms; else each clip's own).
+  locoTo(P) {
+    const M = this.lw, lead = P.members[0] && P.members[0][0];
+    if (!lead || !this.clip(lead)) return;
+    for (const e of M.values()) e.tgt = 0;
+    const prev = this.loco.name, pa = prev && this.actions[prev + ':lower'], pd = prev && this.clip(prev)?.full.duration;
+    const u = pa && pd ? pa.time / pd : 0;
+    for (const [name, w, rate] of P.members) {
+      if (!(w > 0) || !this.clip(name)) continue;
+      let e = M.get(name);
+      const enters = !e || e.w <= 0;
+      if (!e) M.set(name, e = { name, w: 0, tgt: 0, rate: 1 });
+      const lo = this.action(name, 'lower'), up = this.action(name, 'upper');
+      if (enters || (P.once && !e.once)) {
+        if (P.once) { for (const a of [lo, up]) { a.reset(); a.time = 0; } }
+        else if (!P.sync) { lo.time = up.time = u * this.clip(name).full.duration; }
+      }
+      e.tgt += w; e.rate = rate ?? 1; e.once = !!P.once; e.sync = !!P.sync; e.up = P.up && P.up !== name && this.clip(P.up) ? P.up : null;
+      for (const a of [lo, up]) { if (e.once) { a.setLoop(THREE.LoopOnce, 1); a.clampWhenFinished = true; } else a.setLoop(THREE.LoopRepeat, Infinity); }
+    }
+    if (P.sync && !M.get(lead)?.syncOn) { this.phase = u; } // a direction blend starts in the old clip's phase
+    for (const e of M.values()) e.syncOn = e.sync && e.tgt > 0;
+    this.fadeDur = P.fade ?? 0.2;
+    if (prev !== lead) { this.loco.prev = prev; this.loco.name = lead; this.loco.fade = 0; this.loco.fadeDur = this.fadeDur; }
+    this.loco.a = this.action(lead, 'upper'); // (its time: the IK's markers, bow.js)
   }
 
   // hitAt (basic melee swings): s from now at which the sim lands the blow. The clip is started / paced so
@@ -1077,31 +1154,54 @@ export class Character {
   // clip starts just before its impact frame (STRIKE_LEAD) instead of 0.2–0.3 s of wind-up after the number.
   // ability (optional): the ability's id — its own clip from the manifest's `abilities` table replaces the kind's ACTIONS
   // clip (kind may then be unknown); kind 'caststart' plays the start of its cast (the first of two `cast` clips)
+  // manifest clip `id` if it plays on this champion now (or a fallback of it that does), else null
+  R(id) { return id ? resolveClip(id, NO_LIB, new Set(), this.on) : null; }
+  // an ability's own clips that play on this champion now (05 §7 `abilities`, by its stance set): { release, cast: [],
+  // charge: [start, loop, hit], leap: [start, air, land], loop } with null for each one that hasn't shipped
+  abOwn(ab) {
+    const e = abilityEntry(ab, this.set); if (!e) return null;
+    const on = x => (typeof x === 'string' && this.on(x) ? x : null), L = k => (Array.isArray(e[k]) ? e[k].map(on) : []);
+    const o = { release: on(typeof e === 'string' ? e : e.release), cast: L('cast'), charge: L('charge'), leap: L('leap'), loop: on(e.loop) };
+    o.any = !!(o.release || o.loop || [...o.cast, ...o.charge, ...o.leap].some(Boolean));
+    return o;
+  }
+  // the cast clips for ability `ab` (05 §6): its own [start, loop], else the stance's <set>_pre_start / _pre_loop
+  castClips(ab) {
+    const o = ab ? this.abOwn(ab) : null, c = o ? o.cast : NONE;
+    let loop = c.length ? c[c.length - 1] : null, start = c.length > 1 ? c[0] : null;
+    if (!loop && ab && this.liveSet && !(o && o.any)) { loop = this.R(this.liveSet + '_pre_loop'); start = loop ? this.R(this.liveSet + '_pre_start') : null; }
+    return { start, loop: loop && this.clip(loop) ? loop : null };
+  }
+
   play(kind, dur = 0.5, hitAt, ability) {
     if (this.form) this.form.play(kind, dur, hitAt, ability); // a druid form plays its own action (forms.js)
     if (kind === 'flinch') { this.hit(1); return; }
-    const abc = ability ? abilityClips(ability, { has }) : null;
-    const own = abc ? (kind === 'caststart' ? (abc.cast.length > 1 ? abc.cast[0] : null) : abc.release) : null;
+    if (this.deadT > 0) return; // a corpse plays nothing (05 §6: every other action stops)
+    const abc = ability ? this.abOwn(ability) : null;
+    const own = kind === 'caststart' ? this.castClips(ability).start : abc ? abc.release : null;
+    if (kind === 'caststart' && !own) return;
     const spec = ACTIONS[kind] || (own ? {} : null); if (!spec) return;
     // the stance set's attacks (animation manifest): a flat list picks at random without repeating the last one,
     // a nested list ([[right], [left]], dual wield) alternates its sub-lists on its own counter (05 §4.3 / §4.5)
-    const man = !own && kind === 'attack' && attacksFor(this.cls, this.spec, { has });
+    const man = !own && kind === 'attack' && attacksFor(this.cls, this.spec, { has, on: this.on });
     let list = own ? [own] : man || spec[this.lookKey] || spec[this.cls] || spec.any; if (!list) return;
     if (kind === 'attack' && !man && !own && !CLIPS[list[0]]) list = ATTACK_FALLBACK[this.lookKey] || ATTACK_FALLBACK[this.cls] || list;
-    let base;
+    let base, side = 0;
     if (own) base = own; // (an ability's clip leaves the attack counters alone)
     else if (man) {
-      if (Array.isArray(list[0])) { this.dwSide = 1 - (this.dwSide || 0); list = list[this.dwSide % list.length]; }
+      if (Array.isArray(list[0])) { this.dwSide = 1 - (this.dwSide || 0); list = list[this.dwSide % list.length]; side = this.dwSide; }
       const pool = list.length > 1 ? list.filter(x => x !== this.lastAtk) : list;
       base = this.lastAtk = pool[Math.floor(Math.random() * pool.length)];
-    } else { this.side = 1 - this.side; base = list[this.side % list.length]; }
+    } else { side = this.sides[kind] = 1 - (this.sides[kind] ?? 0); base = list[side % list.length]; } // each kind alternates on its own (05 §10.2)
     const m = clipMeta(base);
     if (m && m.layer === 'additive' && MANIFEST_CLIPS[base]) { this.playAdditive(base); return; } // on top: the action goes on
     // a Tripo right-hand attack keeps a shield / tome / relic in the left hand still (manifest clips say so: offL)
     const name = CLIPS[base]?.src === 'tripo' && this.offHand && (m ? m.offL : ATTACK_ANIMS[base]?.hand !== 'l') ? base + '|offL' : base;
     const clip = this.clip(name); if (!clip) return;
     if (this.cur) { this.cur.out = true; }
-    const full = m ? m.layer === 'full' : !!spec.full;
+    // a manifest 'full' clip owns the legs only while standing (05 §5.3: its legs come in through fullA below); the
+    // movement kinds (dash, charge) own them always
+    const full = !!spec.full;
     const a = this.action(name, full ? 'full' : 'upper');
     a.reset(); a.setLoop(THREE.LoopOnce, 1); a.clampWhenFinished = true; a.play();
     // fit the clip into roughly the requested time (attacks follow the swing timer)
@@ -1128,19 +1228,85 @@ export class Character {
     const fullA = full ? null : this.action(name, 'full');
     if (fullA) { fullA.reset(); fullA.setLoop(THREE.LoopOnce, 1); fullA.clampWhenFinished = true; fullA.time = t0; fullA.timeScale = a.timeScale; fullA.play(); }
     this.prevAct = this.cur;
-    this.cur = { kind, name, id: base, t: 0, len: pre ? lead + (len - I) / ts : (len - t0) / ts, a, fullA, full, w: 0, ts, pre: pre ? lead : 0 };
+    this.cur = { kind, name, id: base, t: 0, len: pre ? lead + (len - I) / ts : (len - t0) / ts, a, fullA, full, legs: full, w: 0, ts, pre: pre ? lead : 0 };
     if (this.bow) { this.cur.bowEv = bowEvents(base, I ?? null, kind === 'attack'); this.cur.bowRel = this.cur.bowEv?.release ?? null; } // bow.js: draw / release markers
     if (this.gun) { this.cur.gunEv = gunEvents(base, I ?? null, kind === 'attack'); this.cur.gunRel = this.cur.gunEv?.release ?? null; } // gun.js: the shot (an rf clip's release, else the impact)
     this.act = this.cur;
-    this.lastSide = own && m ? (m.hand === 'l' ? 1 : 0) : this.side;
+    // the hand whose weapon tip the trails / VFX follow: the clip's own (manifest hand, attacks.json hand), else the side
+    this.lastSide = m ? (m.hand === 'l' ? 1 : 0) : ATTACK_ANIMS[base] ? (ATTACK_ANIMS[base].hand === 'l' ? 1 : 0) : side;
   }
 
-  hit(strength = 1) {
+  // Play manifest clip `name` as the one-shot action (05 §5.3). o.legs: it owns the legs even while moving (dashes,
+  // charges, leaps, heavy reactions; a full clip without it takes the legs only while standing); o.loop: held until the
+  // next clip replaces it (a charge's travel); o.ts: playback rate; o.then: called when it ends (a chain: start → loop);
+  // o.fadeOut: 0 for a chain link (the next clip takes over at full weight).
+  playClip(name, o = {}) {
+    const clip = this.clip(name); if (!clip || this.deadT > 0) return null;
+    const m = clipMeta(name), full = m ? m.layer !== 'upper' && m.layer !== 'additive' : true, legs = !!o.legs && full;
+    if (this.cur) this.cur.out = true;
+    const mk = a => { a.reset(); a.setLoop(o.loop ? THREE.LoopRepeat : THREE.LoopOnce, o.loop ? Infinity : 1); a.clampWhenFinished = true; a.timeScale = o.ts || 1; a.time = o.t0 || 0; a.play(); return a; };
+    const a = mk(this.action(name, legs ? 'full' : 'upper'));
+    const fullA = full && !legs ? mk(this.action(name, 'full')) : null; // standing: the clip's own legs (stillFull)
+    this.prevAct = this.cur;
+    this.cur = { kind: o.kind || 'clip', name, id: name, t: 0, len: o.loop ? (o.max ?? Infinity) : (clip.full.duration - (o.t0 || 0)) / (o.ts || 1),
+      a, fullA, full: legs, legs, w: o.fadeIn === 0 ? 1 : 0, ts: o.ts || 1, pre: 0, then: o.then || null, fadeIn: o.fadeIn, fadeOut: o.fadeOut };
+    this.act = this.cur;
+    this.groundCurve(name);
+    return this.cur;
+  }
+  endAction() { if (this.cur) { this.cur.out = true; this.cur.then = null; } this.move = null; }
+
+  // A dash / charge / leap of ability `ab` began (the sim's `dash` event; dur: the dash's length in s when known).
+  // Plays its own clips (05 §6): a dash at rate clip / dur, a charge or leap start → loop until dashEnd. false: none
+  // shipped (world.js plays today's Roll / Shield_Dash).
+  dashAnim(ab, dur) {
+    const o = this.abOwn(ab); if (!o || this.deadT > 0) return false;
+    const seq = o.charge.some(Boolean) ? o.charge : o.leap.some(Boolean) ? o.leap : null;
+    if (seq) {
+      const [s, l, h] = seq; if (!l && !s) return false;
+      this.move = { kind: seq === o.charge ? 'charge' : 'leap', end: h || null, t: this.time };
+      const hold = () => (l ? this.playClip(l, { legs: true, loop: true, max: 2.5, fadeIn: 0.06 }) : null);
+      if (s) this.playClip(s, { legs: true, fadeOut: 0, then: hold }); else hold();
+      return true;
+    }
+    if (!o.release) return false;
+    const len = this.clip(o.release)?.full.duration || 0.3;
+    this.playClip(o.release, { legs: true, ts: dur > 0 ? Math.max(0.5, Math.min(2.5, len / dur)) : 1, fadeIn: 0.05 });
+    this.move = { kind: 'dash', t: this.time };
+    return true;
+  }
+  // the sim's dashEnd: a charge hits, a leap lands (its strike 0.06 s later, where the landing VFX fires)
+  dashEnd() {
+    const M = this.move; this.move = null; if (!M) return;
+    if (M.kind === 'leap') this.leapEndT = this.time;
+    if (M.end) this.playClip(M.end, { legs: true, fadeIn: 0.05 });
+    else if (this.cur && this.cur.len === Infinity) this.cur.len = this.cur.t + 0.15; // no hit clip: the loop fades out
+  }
+  // cast interrupted / fizzled (05 §6): the hands fly apart (the pre-loop stops with the cast)
+  interrupted() { const n = this.R('cm_interrupt'); if (n && !this.deadT) this.playClip(n, { kind: 'interrupt' }); }
+  silenced() { const n = this.R('cm_silence_add'); if (n && !this.deadT) this.playAdditive(n); }
+  // the blow that hit this champion last (world.js, from the sim's dmg event): its direction and size choose the
+  // reaction and, if it kills, the death (05 §4.2)
+  blow(info) { this.lastBlow = { ...info, t: this.time }; }
+  hitAddOn() { return !!this.R('cm_hit_add'); }
+  die() {
+    this.endAction(); this.tr = null; this.cc = null;
+    for (const s of this.adds || []) { s.len = 0; s.w = 0; s.a.setEffectiveWeight(0); }
+    const b = this.lastBlow && this.time - this.lastBlow.t < 2 ? this.lastBlow : null;
+    this.deathName = this.R(b && b.crit ? 'cm_death_heavy' : b && b.back ? 'cm_death_back' : 'cm_death_front') || 'Death01';
+  }
+
+  // strength: 2 = a crit (today's knockback); info (world.js): { back, heavy, crit, tick }
+  hit(strength = 1, info = null) {
     if (this.deadT > 0) return;
+    if (info && info.tick) return; // DoT / HoT / zone ticks: no body reaction (05 §6)
     if (this.form) this.form.hit(strength); // the form flinches too (additive, also during its attacks)
     this.hitT = 0.3; this.hitBig = strength >= 2 ? 1 : 0;
     if (!this.cur || this.cur.kind === 'hit') {
-      const base = strength >= 2 ? 'Hit_Knockback' : MANIFEST_CLIPS.cm_hit_front ? 'cm_hit_front' : Math.random() < 0.5 ? 'Hit_Chest' : 'Hit_Head';
+      const heavy = (info ? info.heavy : strength >= 2) && this.R('cm_hit_heavy');
+      if (heavy) { this.playClip(heavy, { kind: 'hit', legs: true }); return; }
+      const back = info && info.back ? this.R('cm_hit_back') : null;
+      const base = back || (strength >= 2 ? 'Hit_Knockback' : MANIFEST_CLIPS.cm_hit_front ? 'cm_hit_front' : Math.random() < 0.5 ? 'Hit_Chest' : 'Hit_Head');
       if (MANIFEST_CLIPS[base] && clipMeta(base).layer === 'additive') { this.playAdditive(base, 1.4); return; }
       // a shield / tome / relic stays in guard through a manifest flinch (its elbow bend would push the forearm into the shield)
       const name = MANIFEST_CLIPS[base] && this.offHand ? base + '|offL' : base;
@@ -1152,7 +1318,7 @@ export class Character {
   }
 
   hitStop(t) { this.stopT = Math.max(this.stopT || 0, t); }
-  hasAbilityClip(ab) { return !!abilityClips(ab, { has })?.release; } // the manifest names a clip for this ability (world.js)
+  hasAbilityClip(ab) { return !!this.abOwn(ab)?.release; } // this ability's own clip has shipped (world.js)
   flash(k = 1) { if (this.form) this.form.flash(k); if (this.flashMats && this.opacity > 0.9) this.flashK = Math.max(this.flashK || 0, k); }
 
   setOpacity(a) {
