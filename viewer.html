@@ -161,7 +161,7 @@ function showSockets(a) {
   const ws = new THREE.Vector3();
   a.root.traverse(o => {
     const n = (o.name || '').toLowerCase();
-    const sock = /^(grip_[lr]|shield_l)$/.test(n), marker = !o.isBone && !o.isMesh && /_(tip|trail_base|fx_core|pommel|rim_top|grip2|nock_r|nock_rest|string_mid|muzzle|stock)$/.test(n);
+    const sock = /^(grip_[lr]|shield_l|nock_r)$/.test(n), marker = !o.isBone && !o.isMesh && /_(tip|trail_base|fx_core|pommel|rim_top|grip2|nock_r|nock_rest|string_mid|muzzle|stock)$/.test(n);
     if (!sock && !marker) return;
     o.getWorldScale(ws); const k = 1 / Math.max(1e-6, ws.x);
     const ax = new THREE.AxesHelper(sock ? 0.16 : 0.07); ax.userData.qa = true; ax.scale.setScalar(k); ax.material.depthTest = false; ax.renderOrder = 10; o.add(ax); helpers.push(ax);

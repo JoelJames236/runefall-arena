@@ -232,6 +232,8 @@ function metaOf(id, e) {
     hand: e.hand || 'r', grip: e.grip ?? null, offL: !!e.offL, stride: e.stride ?? null, ikL: e.ikL ?? null,
     keepTurn: e.keepTurn ?? 0.25, measured: e.measured !== false, loaded: false, from: 0, to: null, source: null,
     inPlace: e.inPlace ?? true, // the pelvis ends where it started (the sim moves the champion; loops: every track closes)
+    bow: e.bow ?? null, // 'drawn': the clip holds an arrow drawn from its first frame (bw_idle); 'rest': never (bow.js)
+    gun: e.gun ?? null, // 'aimed' (stock on the shoulder throughout) / 'shot' (from `shoulder` to `lower`) / 'hip' / 'rest' (gun.js; rf_* clips default to 'shot' with a release)
   };
 }
 function buildClip(id, c, src) {

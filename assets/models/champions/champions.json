@@ -1,0 +1,25 @@
+{
+ "$doc": "Remodel champions (docs/remodel/02 + 03 §7): the rigged Tripo body src/<key>_v2.glb, its items per socket (assets/models/items/), the in-game height factor (LOOKS scale × RACE_HEIGHT, for fit-sockets), and optional hand corrections per socket `adjust` (fit-sockets --adjust: move = metres along the socket's own axes, then rx / ry / rz degrees about them; for hands the shape measure gets wrong, found by the Phase 3 QA). Built by tools/build-champion.mjs into v2/<key>.glb (staged; the game switches a key to it once its stance-set clips ship, Phase 4).",
+ "champions": {
+  "mage_frost": { "game": "mage:frost", "scale": 1.0, "items": { "grip_r": "frostwand", "grip_l": "tome_frost" }, "set": "wd" },
+  "mage_fire": { "game": "mage:fire", "scale": 1.0, "items": { "grip_r": "firewand", "grip_l": "tome_fire" }, "set": "wd", "adjust": { "grip_r": { "move": [-0.004, 0, 0.004] } } },
+  "rogue_subtlety": { "game": "rogue:subtlety", "scale": 0.98, "items": { "grip_r": "fang", "grip_l": "fang" }, "set": "dg" },
+  "rogue_assassination": { "game": "rogue:assassination", "scale": 0.98, "items": { "grip_r": "fang", "grip_l": "fang" }, "set": "dg" },
+  "warrior_protection": { "game": "warrior:protection", "scale": 1.08, "items": { "grip_r": "orcaxe", "shield_l": "orcshield" }, "set": "sns", "adjust": { "grip_r": { "move": [0.03, 0, 0.02] } } },
+  "warrior_arms": { "game": "warrior:arms", "scale": 1.08, "items": { "grip_r": "greataxe_orc" }, "set": "th", "adjust": { "grip_r": { "move": [0.015, 0, 0.02] } } },
+  "berserker_fury": { "game": "berserker:fury", "scale": 0.8, "items": { "grip_r": "warAxe", "grip_l": "warAxe" }, "set": "dw", "adjust": { "grip_r": { "rz": 28 }, "grip_l": { "rz": -30 } } },
+  "berserker_executioner": { "game": "berserker:executioner", "scale": 0.8, "items": { "grip_r": "headsman_axe" }, "set": "th", "adjust": { "grip_r": { "move": [0.02, 0, 0.07] } } },
+  "paladin_crusader": { "game": "paladin:crusader", "scale": 1.06, "items": { "grip_r": "sunhammer" }, "set": "th", "adjust": { "grip_r": { "move": [0.015, 0, 0.015] } } },
+  "paladin_protection": { "game": "paladin:protection", "scale": 1.06, "items": { "grip_r": "holysword", "shield_l": "towershield" }, "set": "sns", "live": true },
+  "priest_discipline": { "game": "priest:discipline", "scale": 1.0, "items": { "grip_r": "sun_staff" }, "set": "st" },
+  "priest_shadow": { "game": "priest:shadow", "scale": 1.0, "items": { "grip_r": "void_staff" }, "set": "st" },
+  "shaman_elemental": { "game": "shaman:elemental", "scale": 1.06, "items": { "grip_r": "stormmace", "grip_l": "relic" }, "set": "mc", "adjust": { "grip_r": { "move": [0, 0, 0.025] } } },
+  "shaman_enhancement": { "game": "shaman:enhancement", "scale": 1.06, "items": { "grip_r": "stormaxe", "grip_l": "stormaxe" }, "set": "dw", "adjust": { "grip_r": { "rz": -24 }, "grip_l": { "rz": -17 } } },
+  "hunter_beastmaster": { "game": "hunter:beastmaster", "scale": 1.1, "items": { "grip_l": "bow_rigged", "nock_r": "arrow" }, "set": "bw" },
+  "hunter_sharpshooter": { "game": "hunter:sharpshooter", "scale": 1.1, "items": { "grip_r": "blunderbuss" }, "set": "rf" },
+  "necromancer_summoner": { "game": "necromancer:summoner", "scale": 1.0, "items": { "grip_r": "bonestaff_summoner" }, "set": "st" },
+  "necromancer_curser": { "game": "necromancer:curser", "scale": 1.0, "items": { "grip_r": "bonestaff_curser" }, "set": "st" },
+  "druid_feral": { "game": "druid:feral", "scale": 1.12, "items": {}, "set": "dw" },
+  "druid_restoration": { "game": "druid:restoration", "scale": 1.12, "items": { "grip_r": "druidstaff" }, "set": "st", "adjust": { "grip_r": { "axes": "bones" } } }
+ }
+}

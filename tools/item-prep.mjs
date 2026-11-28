@@ -435,7 +435,8 @@ class Grip {
     const r = this.riserAt(y); if (!r) return null; const pts = this.sectionIn(y).filter(p => p[1] < this.chord(y) - 0.03);
     return { c: r.c, dims: [r.b[1] - r.b[0], r.b[3] - r.b[2]], d: (r.b[1] - r.b[0] + r.b[3] - r.b[2]) / 2, dr: 2 * median(pts.map(p => Math.hypot(p[0] - r.c[0], p[1] - r.c[1]))) };
   }
-  muzzleCentre() { const s = this.section(this.bb.max[1] - 0.006); if (!s.length) return null; const b = bbox2(s); return [(b[0] + b[1]) / 2, (b[2] + b[3]) / 2]; }
+  muzzleCentre() { const s = this.section(this.bb.max[1] - 0.03); // 3 cm in: a bell cut at a slant shows only its upper rim in the top slice (the blunderbuss marker sat 9 cm high)
+    if (!s.length) return null; const b = bbox2(s); return [(b[0] + b[1]) / 2, (b[2] + b[3]) / 2]; }
 }
 function bit(G, dir) { // the axe bit's edge corners: top / bottom of the outer 4 cm of the head on +X
   const P = G.head.pts; if (P.length < 10) return null;
@@ -579,6 +580,22 @@ export function prepItem(id, sp, rawPath, outPath, opts = {}) {
   let G = new Grip(L, I, S, ls && [ls[0], ls[2]]); G.isBow = sp.frame === 'bow';
   const o = originOf(sp, G, D, W);
   L = L.map(p => sub(p, o)); S = S.map(p => sub(p, o)); G = new Grip(L, I, S, ls ? [ls[0] - o[0], ls[2] - o[2]] : null); G.isBow = sp.frame === 'bow';
+
+  // headScale (opt-in; a number k or { k, from, stretchFrom, blend }): shrink an oversized head (Tripo heads come out up
+  // to 2–3× the blueprint) about its lower end on the centre line while the item keeps its length: the top stays, the
+  // head scales by k, and the shaft between `stretchFrom` (m above the grip, default 0.12) and the head's old lower
+  // end stretches up to meet it. The head's lowest `blend` (4 cm) ramps the sideways scale so the joint stays closed.
+  if (sp.headScale) {
+    const hs = typeof sp.headScale === 'number' ? { k: sp.headScale } : sp.headScale, k = hs.k;
+    const lo = hs.from ?? G.head.lo, top = G.bb.max[1], lo2 = top - (top - lo) * k, bl = hs.blend ?? 0.04;
+    const y1 = Math.min(hs.stretchFrom ?? 0.12, lo - 0.02), st = (lo2 - y1) / (lo - y1), sm = t => t * t * (3 - 2 * t);
+    if (!(k > 0 && k < 1) || !(lo > y1)) throw new Error(`${id}: headScale needs 0 < k < 1 and the head above the grip (head from y ${lo.toFixed(2)})`);
+    const rOf = y => 1 + (k - 1) * sm(Math.min(1, (y - lo) / bl));
+    const map = p => (p[1] <= y1 ? p : p[1] < lo ? [p[0], y1 + (p[1] - y1) * st, p[2]] : [p[0] * rOf(p[1]), lo2 + (p[1] - lo) * k, p[2] * rOf(p[1])]);
+    N = N.map((n, i) => { const y = L[i][1]; return y > y1 && y < lo ? norm([n[0], n[1] / st, n[2]]) : n; });
+    L = L.map(map); S = S.map(map); G = new Grip(L, I, S, G.seed); G.isBow = sp.frame === 'bow';
+    D.push(`headScale ${k}: head y ${lo.toFixed(2)} … ${top.toFixed(2)} → ${lo2.toFixed(2)} … ${top.toFixed(2)}, shaft ${y1.toFixed(2)} … ${lo.toFixed(2)} stretched ×${st.toFixed(2)}`);
+  }
 
   // handleFit (opt-in): thin the grip zone radially to the expected Ø (03 §4.1/§5: the finger poses are built for
   // 34 / 38 mm; Tripo hafts come out 2–4× thicker). Zone: from / to (m, default ±0.08 around the origin, down past

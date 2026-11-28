@@ -332,3 +332,13 @@ Fire Spirit · cast circles. They are drawn by the effect system (`06`) on socke
 3. In the viewer: every clip of its set plays without the hands passing through pauldrons; the sockets (`03` §3)
    fitted and saved; LODs made; atlas assembled; file ≤ 2.5 MB.
 4. Side by side with the old model in `viewer.html`; triangle and draw counts printed.
+
+**Results (Phase 3, 2026-11-28)** — all 19 in `assets/models/champions/v2/` (`docs/images/phase3-champions.jpg`):
+1. T-pose with empty hands for all 19 (the prompt frame §1.6).
+2. Tripo's retopology lands at 9.7–11.3 k body triangles for the 11,000 target; 13 rigs have all 30 finger joints as
+   skin joints, 6 miss 1–3 (`08` §6 fallback: the grip is fitted from the mesh, a missing finger doesn't curl).
+3. Sockets fitted (`tools/fit-sockets.mjs`, with per-hand corrections in `champions.json` `adjust` where the wide
+   gauntlets or claws fool the shape measure), LOD1 + shadow proxy, one atlas, 1.39–2.23 MB. "Every clip of its set"
+   is checked when the set's clips ship (Phase 4); today's library clips were strip-checked and their faults listed
+   for Phase 4.
+4. Viewer: `viewer.html?v2=1` (old model beside it with "compare old model").

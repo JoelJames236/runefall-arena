@@ -13,11 +13,19 @@
 // Socket frames come from tools/fit-sockets.mjs (`mesh` = the frame in the skinned mesh's bind space), items from
 // tools/item-prep.mjs (metres, origin = the grip, named empties). The atlas is drawn with Windows' System.Drawing
 // through PowerShell (like glb-optimize.mjs), so nothing needs installing.
+//
+// Rigged items (the bow, tools/rig-bow.mjs: a skinned item in grip space): the item's bones become joints of the
+// champion's skin under the socket joint (its root bone on the socket's frame, the others as in item space), and its
+// vertices keep their weights on them — still one mesh, one primitive, one material; the LODs share the skin.
+// Socket `nock_r` (03 §3.1, the arrow during the draw): taken from the sockets entry when it has one, else derived here
+// from the fitted grip_r and the right hand's index / middle finger joints (the string hook of the bow_draw pose). An
+// item on nock_r (the arrow) gets a joint of its own under the socket, named after the item, so the game can aim and
+// hide it (heroes.js / bow.js). An item's name is its GLB's extras.item.id (else the file name): bow_rigged.glb → bow.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { readGlb, readAccessor, imageBytes, worldMatrices, inv, mul, xform, xdir, sub, scl, dot, cross, norm, decompose, GlbWriter } from './glb-lib.mjs';
+import { readGlb, readAccessor, imageBytes, worldMatrices, inv, mul, xform, xdir, sub, add, scl, dot, cross, norm, decompose, GlbWriter } from './glb-lib.mjs';
 import { simplify } from './mesh-simplify.mjs';
 
 const args = process.argv.slice(2);
@@ -122,31 +130,80 @@ const bodyTexImage = ti => {
 
 // ------------------------------------------------------------------ items
 const jointName = new Map(skin.joints.map((n, k) => [BJ.nodes[n].name, k]));
-const seenSockets = new Set(), baseNames = ITEMS.map(it => path.basename(it.file).replace(/\.glb$/i, ''));
+const jointLc = new Map(skin.joints.map((n, k) => [String(BJ.nodes[n].name).toLowerCase(), k]));
+const bindOf = k => inv(Array.from(bodyIBM.slice(k * 16, k * 16 + 16)));     // a body joint's bind frame (mesh space)
+// nock_r (03 §3.1): the right hand's string hook in the bow_draw pose (index / middle 01 flexed 20°, 02 80°: the middle
+// phalanx stands at 100° from the knuckle direction). Per finger: its DIP joint (03) after that curl from the bind
+// knuckle and phalanx lengths, then 8 mm onto the palm side of the middle phalanx (where the string lies in the crease);
+// the socket sits between index and middle. Axes: +Y toward the arrowhead (= grip_r +X, the knuckles), +X = grip_r +Y
+// (thumb side), +Z = X × Y (the palm side). Without finger joints: grip_r + 0.07 m along +X, 0.015 m toward the thumb.
+const derived = {};
+function deriveNock() {
+  const g = entry.sockets?.grip_r; if (!g) die('socket nock_r: the sockets entry has neither nock_r nor grip_r to derive it from');
+  const S = socketFrame(g.mesh, 'grip_r'), X = [S[0], S[1], S[2]], Y = [S[4], S[5], S[6]], Z = [S[8], S[9], S[10]], O = [S[12], S[13], S[14]], Np = scl(Z, -1);
+  const jp = n => { const k = jointLc.get(n); return k === undefined ? null : xform(bindOf(k), [0, 0, 0]); };
+  const dir = deg => add(scl(X, Math.cos(deg * Math.PI / 180)), scl(Np, Math.sin(deg * Math.PI / 180)));
+  const hook = f => {
+    const p1 = jp(f + '_01_r'), p2 = jp(f + '_02_r'), p3 = jp(f + '_03_r'); if (!p1 || !p2 || !p3) return null;
+    const l1 = Math.hypot(...sub(p2, p1)), l2 = Math.hypot(...sub(p3, p2));
+    return add(add(add(p1, scl(dir(20), l1)), scl(dir(100), l2)), scl(dir(190), 0.008 / M));
+  };
+  const hi = hook('index'), hm = hook('middle'), how = hi && hm ? 'index / middle DIP in bow_draw' : 'grip_r + 0.07 m (no finger joints)';
+  const o = hi && hm ? scl(add(hi, hm), 0.5) : add(O, add(scl(X, 0.07 / M), scl(Y, 0.015 / M)));
+  const Xn = Y, Yn = X, Zn = cross(Xn, Yn), mesh = [...Xn, 0, ...Yn, 0, ...Zn, 0, ...o, 1];
+  const rel = sub(o, O);
+  derived.nock_r = { bone: g.bone, how, fromGrip: [dot(rel, X), dot(rel, Y), dot(rel, Z)].map(x => +(x * M).toFixed(4)) };
+  return { bone: g.bone, mesh };
+}
+const socketOf = name => entry.sockets?.[name] || (name === 'nock_r' ? deriveNock() : null);
+const conj = (B, s) => { const o = B.slice(); o[12] *= s; o[13] *= s; o[14] *= s; return o; }; // metres → mesh units (rotation kept)
+const seenSockets = new Set();
 const items = ITEMS.map((it, ii) => {
-  const sk = entry.sockets?.[it.socket]; if (!sk) die(`socket ${it.socket} is not in the sockets entry "${KEY}"`);
+  const sk = socketOf(it.socket); if (!sk) die(`socket ${it.socket} is not in the sockets entry "${KEY}"`);
   if (seenSockets.has(it.socket)) die('two items on socket ' + it.socket); seenSockets.add(it.socket);
   const jp = jointName.get(sk.bone); if (jp === undefined) die(`socket ${it.socket}: bone ${sk.bone} is not a joint of the body's skin`);
-  const G = readGlb(it.file), J = G.json, { W: IW } = worldMatrices(J);
+  const G = readGlb(it.file), J = G.json, { W: IW, parent: IP } = worldMatrices(J);
   const roots = J.scenes ? J.scenes[J.scene ?? 0].nodes : J.nodes.map((_, i) => i).filter(i => !J.nodes.some(n => (n.children || []).includes(i)));
   const inScene = []; const walk = i => { inScene.push(i); (J.nodes[i].children || []).forEach(walk); }; roots.forEach(walk);
-  const pos = [], nrm = [], uv = [], idx = [], empties = []; let mat, uvOut = false;
+  // a rigged item: one skin; its joints become bones (in skin order), with their bind frames (item space, metres)
+  const skinned = inScene.filter(i => J.nodes[i].mesh !== undefined && J.nodes[i].skin !== undefined);
+  if (skinned.some(i => J.nodes[i].skin !== J.nodes[skinned[0]].skin)) die(`${it.file}: more than one skin`);
+  if (skinned.length && inScene.some(i => J.nodes[i].mesh !== undefined && J.nodes[i].skin === undefined)) die(`${it.file}: a rigged item must be all skinned`);
+  const iskin = skinned.length ? J.skins[J.nodes[skinned[0]].skin] : null, jointSet = new Set(iskin ? iskin.joints : []);
+  let bones = null;
+  if (iskin) {
+    const ibm = readAccessor(G, iskin.inverseBindMatrices);
+    bones = iskin.joints.map((n, k) => {
+      const B = inv(Array.from(ibm.slice(k * 16, k * 16 + 16))), err = Math.max(...mul(IW[n], Array.from(ibm.slice(k * 16, k * 16 + 16))).map((x, i) => Math.abs(x - (i % 5 === 0 ? 1 : 0))));
+      if (err > 1e-4) console.warn(`warning: ${it.file}: bone ${J.nodes[n].name} rests ${err.toExponential(1)} off its bind pose (empties follow the rest pose)`);
+      let p = IP[n]; while (p !== undefined && !jointSet.has(p)) p = IP[p];
+      return { name: J.nodes[n].name, node: n, B, parent: p === undefined ? -1 : iskin.joints.indexOf(p) };
+    });
+    if (bones.some((b, k) => b.parent >= k)) die(`${it.file}: skin joints must list parents before children`);
+    if (bones.filter(b => b.parent < 0).length !== 1) die(`${it.file}: a rigged item needs one root bone`);
+    for (const b of bones) if (BJ.nodes.some(n => n.name === b.name)) die(`${it.file}: bone ${b.name} clashes with a node of the body`);
+  }
+  const boneOfNode = n => { let p = n; while (p !== undefined && !jointSet.has(p)) p = IP[p]; return p === undefined ? -1 : iskin.joints.indexOf(p); };
+  const pos = [], nrm = [], uv = [], idx = [], jnt = [], wgt = [], empties = []; let mat, uvOut = false;
   for (const ni of inScene) {
     const n = J.nodes[ni];
-    if (n.mesh === undefined) { if (!(n.children || []).length && n.name) empties.push({ name: n.name, m: IW[ni] }); continue; }
-    if (n.skin !== undefined) die(`${it.file}: rigged items (bows) are not supported yet`);
+    if (n.mesh === undefined) { if (!jointSet.has(ni) && !(n.children || []).length && n.name) empties.push({ name: n.name, m: IW[ni], bone: iskin ? boneOfNode(IP[ni]) : -1 }); continue; }
+    const xfm = iskin ? null : IW[ni]; // a skinned mesh's vertices are in its bind space (glTF ignores its node's transform)
     for (const p of J.meshes[n.mesh].primitives) {
       if ((p.mode ?? 4) !== 4) die(`${it.file}: only triangle lists`);
       if (mat !== undefined && p.material !== mat) die(`${it.file}: an item must use one material`);
       mat = p.material;
       if (p.attributes.NORMAL === undefined) die(`${it.file}: no NORMAL (run tools/item-prep.mjs)`);
       const P = asFloat(G, p.attributes.POSITION), N = asFloat(G, p.attributes.NORMAL), T = p.attributes.TEXCOORD_0 !== undefined ? asFloat(G, p.attributes.TEXCOORD_0) : null;
+      if (iskin && (p.attributes.JOINTS_0 === undefined || p.attributes.WEIGHTS_0 === undefined)) die(`${it.file}: skinned primitive without JOINTS_0 / WEIGHTS_0`);
+      const PJ = iskin ? readAccessor(G, p.attributes.JOINTS_0) : null, PW = iskin ? asFloat(G, p.attributes.WEIGHTS_0) : null;
       const base = pos.length / 3;
       for (let k = 0; k < P.length / 3; k++) {
-        pos.push(...xform(IW[ni], [P[k * 3], P[k * 3 + 1], P[k * 3 + 2]]));
-        nrm.push(...norm(xdir(IW[ni], [N[k * 3], N[k * 3 + 1], N[k * 3 + 2]])));
+        const pk = [P[k * 3], P[k * 3 + 1], P[k * 3 + 2]], nk = [N[k * 3], N[k * 3 + 1], N[k * 3 + 2]];
+        pos.push(...(xfm ? xform(xfm, pk) : pk)); nrm.push(...norm(xfm ? xdir(xfm, nk) : nk));
         const u = T ? T[k * 2] : 0, v = T ? T[k * 2 + 1] : 0; if (u < -1e-3 || u > 1.001 || v < -1e-3 || v > 1.001) uvOut = true;
         uv.push(clamp01(u), clamp01(v));
+        if (iskin) for (let c = 0; c < 4; c++) { jnt.push(PJ[k * 4 + c]); wgt.push(PW[k * 4 + c]); }
       }
       const I = p.indices !== undefined ? readAccessor(G, p.indices) : Array.from({ length: P.length / 3 }, (_, k) => k);
       for (const i of I) idx.push(base + i);
@@ -161,9 +218,11 @@ const items = ITEMS.map((it, ii) => {
     const tx = J.textures[ti.index]; if (tx.source === undefined) die(`${it.file}: texture without a PNG/JPEG source`);
     const img = imageBytes(G, tx.source); return { ...img, size: imageSize(img.bytes) };
   };
-  const name = baseNames.filter(b => b === baseNames[ii]).length > 1 ? `${baseNames[ii]}_${it.socket}` : baseNames[ii];
-  return { ...it, name, sk, jp, S: socketFrame(sk.mesh, it.socket), pos, nrm, uv, idx, empties, material, image };
+  const base = String(J.asset?.extras?.item?.id || path.basename(it.file).replace(/\.glb$/i, ''));
+  return { ...it, base, sk, jp, S: socketFrame(sk.mesh, it.socket), pos, nrm, uv, idx, jnt, wgt, bones, own: it.socket === 'nock_r', empties, material, image };
 });
+for (const it of items) it.name = items.filter(o => o.base === it.base).length > 1 ? `${it.base}_${it.socket}` : it.base;
+for (const it of items) if (it.own && BJ.nodes.some(n => n.name === it.name)) die(`item joint ${it.name} clashes with a node of the body`);
 
 // per item and atlas: the tile's source image, fill colour (where the item has no map) and channel scale (item
 // factors relative to the body's, baked in: base colour / emissive in sRGB, metallic-roughness linear)
@@ -286,6 +345,18 @@ for (const it of items) {
   OJ.nodes.push(node); const nodeIdx = OJ.nodes.length - 1;
   (OJ.nodes[parentNode].children = OJ.nodes[parentNode].children || []).push(nodeIdx);
   newJoints.push(nodeIdx); ibmNew.push(inv(S));
+  const addJoint = (n, under, F) => { OJ.nodes.push(n); const k = OJ.nodes.length - 1; (under.children = under.children || []).push(k); newJoints.push(k); ibmNew.push(inv(F)); return { node: n, ji: nJ0 + newJoints.length - 1 }; };
+  // the joint a rigid item's vertices hang on: the socket's, or (nock_r) a joint of its own under it, same frame
+  let holder = node, vj = ji;
+  if (it.own) ({ node: holder, ji: vj } = addJoint({ name: it.name }, node, S));
+  // a rigged item's bones: frame F = S × (bind frame, metres → mesh units); local = inverse(parent's F) × F
+  const boneJ = [], boneF = [], boneNode = [];
+  if (it.bones) it.bones.forEach((b, k) => {
+    const F = mul(S, conj(b.B, 1 / M)), PF = b.parent >= 0 ? boneF[b.parent] : S, under = b.parent >= 0 ? boneNode[b.parent] : node;
+    const local = mul(inv(PF), F), n = { name: b.name, matrix: local.map(x => +x.toPrecision(9)) };
+    if (local.every((x, i) => Math.abs(x - (i % 5 === 0 ? 1 : 0)) < 1e-9)) delete n.matrix;
+    const r = addJoint(n, under, F); boneJ[k] = r.ji; boneF[k] = F; boneNode[k] = r.node;
+  });
   // vertices: v_mesh = S × (v_item / metresPerUnit), normals by S's rotation
   const { x: tx, y: ty, w: tw, h: th } = it.tile, n = it.pos.length / 3;
   for (let k = 0; k < n; k++) {
@@ -293,19 +364,23 @@ for (const it of items) {
     N.set(norm(xdir(S, [it.nrm[k * 3], it.nrm[k * 3 + 1], it.nrm[k * 3 + 2]])), (vo + k) * 3);
     const u = it.textured ? it.uv[k * 2] : 0.5, v = it.textured ? it.uv[k * 2 + 1] : 0.5;           // untextured: tile centre
     T[(vo + k) * 2] = (HALF + tx + u * tw) / AW; T[(vo + k) * 2 + 1] = (ty + v * th) / AH;            // glTF UV origin = image top-left
-    JN[(vo + k) * 4] = ji; WT[(vo + k) * 4] = 1;
+    if (it.bones) for (let c = 0; c < 4; c++) { const w = it.wgt[k * 4 + c]; JN[(vo + k) * 4 + c] = w > 0 ? boneJ[it.jnt[k * 4 + c]] : 0; WT[(vo + k) * 4 + c] = w > 0 ? w : 0; }
+    else { JN[(vo + k) * 4] = vj; WT[(vo + k) * 4] = 1; }
   }
   idx.push(it.idx.map(i => i + vo)); vo += n;
-  // named empties: plain children of the socket joint; the joint's frame is S (mesh units), so local = p / metresPerUnit
+  // named empties: plain children of the item's joint (a rigged item: of the bone above them); the joint's frame is in
+  // mesh units, so local = (the empty's frame relative to that bone, metres) with its translation / metresPerUnit
   const emptyNames = [];
   for (const e of it.empties) {
-    const d = decompose(e.m), en = { name: `${it.name}_${e.name}`, translation: d.t.map(x => +(x / M).toPrecision(9)) };
+    const rel = it.bones && e.bone >= 0 ? mul(inv(it.bones[e.bone].B), e.m) : e.m, under = it.bones && e.bone >= 0 ? boneNode[e.bone] : holder;
+    const d = decompose(rel), en = { name: `${it.name}_${e.name}`, translation: d.t.map(x => +(x / M).toPrecision(9)) };
     if (Math.hypot(d.q[0], d.q[1], d.q[2]) > 1e-7) en.rotation = d.q.map(x => +x.toPrecision(9));
     if (d.s.some(s => Math.abs(s - 1) > 1e-6)) en.scale = d.s.map(x => +x.toPrecision(9));
-    OJ.nodes.push(en); node.children.push(OJ.nodes.length - 1); emptyNames.push(en.name);
+    OJ.nodes.push(en); (under.children = under.children || []).push(OJ.nodes.length - 1); emptyNames.push(en.name);
   }
-  if (!node.children.length) delete node.children;
-  report.push({ name: it.name, socket: it.socket, file: path.basename(it.file), tris: it.idx.length / 3, tile: [HALF + tx, ty, tw, th], bone: it.sk.bone, empties: emptyNames });
+  for (const x of [node, holder, ...boneNode]) if (x.children && !x.children.length) delete x.children;
+  report.push({ name: it.name, socket: it.socket, file: path.basename(it.file), tris: it.idx.length / 3, tile: [HALF + tx, ty, tw, th], bone: it.sk.bone, empties: emptyNames,
+    ...(it.bones ? { bones: it.bones.map(b => b.name) } : {}), ...(it.own ? { joint: it.name } : {}) });
 }
 const I = Uint32Array.from(idx.flat());
 if (JN.some(j => j >= nJ0 + newJoints.length)) die('joint index out of range');
@@ -379,7 +454,8 @@ scan({ ...OJ, extensionsUsed: undefined, extensionsRequired: undefined });
 for (const k of ['extensionsUsed', 'extensionsRequired']) if (OJ[k]) { OJ[k] = OJ[k].filter(e => used.has(e)); if (!OJ[k].length) delete OJ[k]; }
 OJ.asset = { ...BJ.asset, extras: { ...(BJ.asset?.extras || {}), remodel: {
   key: KEY, bodyHeightScene: entry.bodyHeightScene, metresPerUnit: M, atlas: [AW, AH],
-  items: report.map(r => ({ name: r.name, socket: r.socket, file: r.file, tris: r.tris, tile: r.tile })), sockets: items.map(it => it.socket),
+  items: report.map(r => ({ name: r.name, socket: r.socket, file: r.file, tris: r.tris, tile: r.tile, ...(r.bones ? { bones: r.bones } : {}), ...(r.joint ? { joint: r.joint } : {}) })), sockets: items.map(it => it.socket),
+  ...(Object.keys(derived).length ? { derivedSockets: derived } : {}),
   ...(lodInfo.length > 1 ? { lods: lodInfo, shadowProxy: lodInfo[lodInfo.length - 1].node } : {}),
 } } };
 fs.mkdirSync(path.dirname(path.resolve(OUT)), { recursive: true });
@@ -387,7 +463,8 @@ const bytes = Wr.write(OUT);
 
 // ------------------------------------------------------------------ summary
 const trisBody = bI.length / 3, trisAll = I.length / 3;
-for (const r of report) console.log(`  ${r.socket} <- ${r.file} (${r.tris} tris) on ${r.bone}, tile ${r.tile[2]}x${r.tile[3]} at ${r.tile[0]},${r.tile[1]}${r.empties.length ? ', empties ' + r.empties.join(' ') : ''}`);
+for (const r of report) console.log(`  ${r.socket} <- ${r.file} (${r.tris} tris) on ${r.bone}, tile ${r.tile[2]}x${r.tile[3]} at ${r.tile[0]},${r.tile[1]}${r.bones ? ', bones ' + r.bones.join(' ') : ''}${r.joint ? ', own joint ' + r.joint : ''}${r.empties.length ? ', empties ' + r.empties.join(' ') : ''}`);
+for (const [s, d] of Object.entries(derived)) console.log(`  ${s} derived (${d.how}): grip_r + [${d.fromGrip.join(', ')}] m along its X / Y / Z, on ${d.bone}`);
 if (lodInfo.length > 1) console.log('  LODs ' + lodInfo.map((l, i) => `${i}: ${l.tris}`).join(', ') + ` (shadow proxy: ${lodInfo[lodInfo.length - 1].node})`);
 console.log(`${path.basename(OUT)}: tris ${trisBody} -> ${trisAll}, joints ${nJ0} -> ${nJ0 + newJoints.length}, meshes ${OJ.meshes.length}, primitives ${OJ.meshes[0].primitives.length}, ` +
   `atlas ${AW}x${AH} (${atlases.map(a => a.roles.join('+')).join(', ')}), ${(bytes / 1024).toFixed(0)} kB` + (items.length ? `, rest-vs-bind ${restBind.toExponential(1)}` : ''));

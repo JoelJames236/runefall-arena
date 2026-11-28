@@ -316,6 +316,26 @@ Basic attacks alternate strictly R → L → R … (their own counter, not touch
 The bow string follows `nock_r` while the right hand draws; an `arrow` item is shown on `nock_r` from the `nock`
 marker until `release`, then becomes the projectile.
 
+Runtime contract (`js/render/bow.js`, 2026-11-28): the arrow is on the string (string hooked to `nock_r`, right hand
+`bow_draw`) from `nock` (or `draw_start`) to `release`; a clip whose first bow marker is `release` starts drawn
+(`bw_shot`); a clip that holds an arrow drawn throughout says `"bow": "drawn"` in the manifest (`bw_idle`), `"bow":
+"rest"` forces the bow free; clips without bow markers (`bw_run_up`, `bw_command` …) leave it free. `full_draw` is
+informational. The left fist must hold the riser upright — thumb up, knuckles toward the target — and the right hand's
+string hook should come within 0.80 m of the bow hand at full draw, at about the height of the bow hand + 3 cm. Until
+the set exists, a ranged attack of an assembled bow champion uses today's clip: drawn from its start (once the hand is
+behind the bow), released at its impact (RANGED_LEAD after the click); vfx.js holds the arrow projectile back until the
+release and starts it from the nocked arrow.
+
+Who draws (2026-11-28): **a clip with bow markers** (this set) drives the draw itself — its arms are kept, the string
+follows `nock_r` between its markers, and a light right-arm IK only lays the string hook onto the string's line (bow-space
+x of the string, the nocking height 0.06 m above the grip; the clip's own draw depth is kept), blended in / out over
+0.08 s. **Without markers** (today's generic `bow` attack, idle and run) the procedural draw (`BowDraw`, 03 §4.4) runs
+on top of the playing clip: chest side-on, both arms by IK, hook → draw to the jaw anchor → loose on the release →
+follow-through → arrow from the quiver → nock → draw again → hold 2.4 s → let down. So the `bw` clips need nothing new
+in code: once `bw_shot` carries `release` / `nock` (and `bw_idle` says `"bow": "drawn"`), the procedural layer stays
+off for them. For the hook correction to stay small the clips must bring the right hand within ~5 cm of the string's
+line while the arrow is on, and keep the left fist holding the riser upright.
+
 | Id | Layer | Len | Markers | Motion | Used by |
 |---|---|---|---|---|---|
 | `bw_idle` | full | 2.40 loop | — | bow held in the left hand, arrow nocked, string half drawn, hunched | idle |
@@ -338,6 +358,19 @@ line: "holding a heavy old flintlock blunderbuss with a flared muzzle in both ha
 stock with the index finger along the trigger guard, left hand under the wooden fore-end". Timing: like every ranged
 auto (§6) the shot leaves at the click — the clip's `release` (0.12 / 0.10, inside the 0.14 s contract) is the
 muzzle flash, the shouldering before it is a fast snap, and the recoil, half-cock and blowing into the pan follow it.
+
+Who aims (2026-11-28): **a clip with gun markers** (an `rf_*` clip, or any manifest clip with `"gun"`) drives the gun
+itself — its arms are kept; while its stock should be shouldered (`"gun": "aimed"` throughout; `"shot"` — the default for an
+`rf_*` clip with a `release` — from the `shoulder` marker (default 0) to `lower` (default `release` + 0.3 s); `"hip"` /
+`"rest"` / `rf_toss` never) a light right-arm IK only moves `stock` onto the shoulder pocket (the clip's gun angle and
+elbow kept), then the left hand is laid back on `grip2` at the clip's `ikL` weight, blended over 0.08 s; the shot (vfx.js
+releases the projectile at `muzzle`) is the clip's `release`, its recoil the clip's own. **Without markers** (today's generic
+`bow` attack, idle and run) the procedural aim (`GunAim`, `js/render/gun.js`, 03 §4.5) runs on top of the playing clip:
+raise to the shoulder in the time left to the release, fire on it (at once when already up), 0.12 s recoil, hold 2.4 s, lower
+— Aimed Shot's cast holds it up. So the `rf` clips need nothing new in code: once `rf_shot` / `rf_aim_rel` carry `release`
+(and `rf_aim_start` / `rf_aim_loop` say `"gun": "aimed"`, `rf_shot_2` / `rf_power` `"hip"`), the procedural layer stays
+off for them. For the correction to stay small the clips must bring the butt within ~5 cm of the right shoulder's front and
+turn the chest enough for the left hand to reach the fore-end.
 
 | Id | Layer | Len | Markers | Motion | Used by |
 |---|---|---|---|---|---|

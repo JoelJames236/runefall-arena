@@ -280,7 +280,11 @@
    "expect": {
     "zmax": 0.125
    },
-   "note": "Warrior Protection, shield_l. Ø 0.86 including the 8 rim spikes, 0.09 deep (zmax = 0.035 back plane + 0.09), boss Ø 0.17."
+   "note": "Warrior Protection, shield_l. Ø 0.86 including the 8 rim spikes, 0.09 deep (zmax = 0.035 back plane + 0.09), boss Ø 0.17.",
+   "origin": {
+    "centre": true,
+    "back": "rearmost"
+   }
   },
   "greataxe_orc": {
    "kind": "axe2",
@@ -306,17 +310,17 @@
   "headsman_axe": {
    "kind": "axe",
    "handle": 38,
-   "size": 1.7,
+   "size": 1.35,
    "tris": 1500,
    "origin": {
-    "fromButt": 0.55
+    "fromButt": 0.44
    },
    "empties": {
     "tip": "bitTop",
     "trail_base": "bitBottom",
     "grip2": {
      "rule": "handle",
-     "y": -0.42
+     "y": -0.33
     },
     "pommel": "butt"
    },
@@ -359,7 +363,8 @@
     "x": 0.46,
     "z": 0.24
    },
-   "note": "Paladin Crusader, grip_r + IK grip2, fist_2h. Head 0.46 × 0.24 × 0.24, sunburst striking face on +X, back spike on −X. The generated head (0.97 m) has blunt caps at both ends and the sun on its cheek: the ends stay on ±X (blunt 1.03× → frontZ), the sun on +Z = fx_core (headCheek); tip = the +X cap."
+   "note": "Paladin Crusader, grip_r + IK grip2, fist_2h. Head 0.46 × 0.24 × 0.24, sunburst striking face on +X, back spike on −X. The generated head (0.97 m) has blunt caps at both ends and the sun on its cheek: the ends stay on ±X (blunt 1.03× → frontZ), the sun on +Z = fx_core (headCheek); tip = the +X cap.",
+   "headScale": 0.55
   },
   "holysword": {
    "kind": "sword",
@@ -451,7 +456,15 @@
     "x": 0.24,
     "z": 0.07
    },
-   "note": "Mage Frost, grip_l, tome pose. 0.30 × 0.24 × 0.07; origin = spine centre, +Y along the spine to the top, +Z = the cover away from the palm (the sigil), the book extends toward +X."
+   "note": "Mage Frost, grip_l, tome pose. 0.30 × 0.24 × 0.07; origin = spine centre, +Y along the spine to the top, +Z = the cover away from the palm (the sigil), the book extends toward +X.",
+   "origin": {
+    "spine": true,
+    "offset": [
+     0,
+     0,
+     -0.056
+    ]
+   }
   },
   "tome_fire": {
    "kind": "tome",
@@ -464,7 +477,15 @@
     "x": 0.24,
     "z": 0.07
    },
-   "note": "Mage Fire, as tome_frost. Generated lying flat: the top is a coin flip on file up (dot 0.0); checked 2026-11-28 in the viewer: the flame sigil stands upright — flipY if a new export turns it."
+   "note": "Mage Fire, as tome_frost. Generated lying flat: the top is a coin flip on file up (dot 0.0); checked 2026-11-28 in the viewer: the flame sigil stands upright — flipY if a new export turns it.",
+   "origin": {
+    "spine": true,
+    "offset": [
+     0,
+     0,
+     -0.041
+    ]
+   }
   },
   "sun_staff": {
    "kind": "staff",
@@ -474,7 +495,7 @@
     "front"
    ],
    "size": 2.05,
-   "tris": 1000,
+   "tris": 1150,
    "origin": {
     "fromButt": 0.9
    },
@@ -486,12 +507,16 @@
      "y": -0.35
     }
    },
-   "note": "Priest Discipline, grip_r (+ optional grip2), fist_2h. Butt y −0.90, head +0.83 … +1.15: sun disc Ø 0.24 (face on +X = the disc's normal, toward the file front) between swept wings spanning 0.46, core Ø 0.07."
+   "note": "Priest Discipline, grip_r (+ optional grip2), fist_2h. Butt y −0.90, head +0.83 … +1.15: sun disc Ø 0.24 (face on +X = the disc's normal, toward the file front) between swept wings spanning 0.46, core Ø 0.07.",
+   "headScale": {
+    "k": 0.45,
+    "stretchFrom": 0.08
+   }
   },
   "void_staff": {
    "kind": "staff",
    "size": 2.05,
-   "tris": 1000,
+   "tris": 1020,
    "origin": {
     "fromButt": 0.9
    },
@@ -621,12 +646,17 @@
      "y": -0.35
     }
    },
-   "note": "Necromancer Summoner, grip_r, fist_2h. Butt y −0.95, head to +1.20: rib crown + skull (the skull faces the file front = +X)."
+   "note": "Necromancer Summoner, grip_r, fist_2h. Butt y −0.95, head to +1.20: rib crown + skull (the skull faces the file front = +X).",
+   "headScale": 0.5,
+   "handleFit": {
+    "zone": "haft",
+    "fixed": 0.08
+   }
   },
   "bonestaff_curser": {
    "kind": "staff",
    "size": 2.15,
-   "tris": 1000,
+   "tris": 1300,
    "origin": {
     "fromButt": 0.95
    },

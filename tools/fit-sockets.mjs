@@ -2,7 +2,12 @@
 // The auto-rig's bone rolls and finger lengths are random per model, so the grip is measured from the hand's skinned
 // vertices: principal axes give the knuckle direction (L), the thumb side (W) and the palm normal (N).
 //
-//   node tools/fit-sockets.mjs <champion.glb> <key> [--scale 1.06] [--out assets/models/champions/sockets.json]
+//   node tools/fit-sockets.mjs <champion.glb> <key> [--scale 1.06] [--adjust '{"grip_r":{"rz":28}}'] [--out …sockets.json]
+//
+// --adjust: hand corrections per socket that survive a re-fit (champions.json `adjust`, passed by build-champion.mjs),
+// for hands the shape measure gets wrong (very wide gauntlets, claws): { move: [x, y, z] metres along the fitted
+// socket's own axes, then rx / ry / rz degrees about its own axes (Z, then Y, then X; +rz turns +X toward +Y);
+// axes: 'bones' takes the hand's axes from its finger joints instead of the vertex shape }.
 //
 // Writes, per socket: the parent bone, the socket frame in the mesh's bind space (`mesh`, used by
 // tools/assemble-champion.mjs) and relative to the bone's bind pose (`local`, used by the game), plus the hand sizes.
@@ -13,7 +18,7 @@ const args = process.argv.slice(2);
 const opt = (k, d) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : d; };
 const [file, key] = args.filter((a, i) => !a.startsWith('--') && !(i > 0 && args[i - 1].startsWith('--')));
 if (!file || !key) { console.error('usage: node tools/fit-sockets.mjs <glb> <key> [--scale s] [--out file]'); process.exit(2); }
-const LOOK_SCALE = Number(opt('--scale', 1)), OUT = opt('--out', 'assets/models/champions/sockets.json');
+const LOOK_SCALE = Number(opt('--scale', 1)), OUT = opt('--out', 'assets/models/champions/sockets.json'), ADJ = JSON.parse(opt('--adjust', '{}'));
 const REF_H = 1.865; // the game fits every champion to this height before the look's scale (heroes.js buildGenerated)
 
 const G = readGlb(file), J = G.json;
@@ -37,8 +42,19 @@ const M = REF_H * LOOK_SCALE / heightScene * meshToScene;                    // 
 const up = norm(xdir(WmInv, [0, 1, 0])), fwd = norm(xdir(WmInv, [0, 0, 1]));  // world up / forward in mesh space
 
 const sockets = {}, hands = {};
+const rot = (axis, deg) => { const a = deg * Math.PI / 180, c = Math.cos(a), s = Math.sin(a), m = basis([1, 0, 0], [0, 1, 0], [0, 0, 1]);
+  const [i, k] = axis === 'x' ? [1, 2] : axis === 'y' ? [2, 0] : [0, 1];      // the two axes the turn mixes (i toward k)
+  m[i * 4 + i] = c; m[i * 4 + k] = s; m[k * 4 + i] = -s; m[k * 4 + k] = c; return m; };
+const adjust = (name, frame) => {
+  const a = ADJ[name]; if (!a) return frame;
+  let f = frame;
+  if (a.move) f = mul(f, basis([1, 0, 0], [0, 1, 0], [0, 0, 1], a.move.map(v => v / M)));
+  for (const ax of ['z', 'y', 'x']) if (a['r' + ax]) f = mul(f, rot(ax, a['r' + ax]));
+  return f;
+};
 const put = (name, bone, frame) => {
   const j = jIndex(bone); if (j < 0) { console.warn('no bone', bone, 'for', name); return; }
+  frame = adjust(name, frame);
   const local = mul(inv(bind(j)), frame), d = decompose(local), r = v => v.map(x => +x.toFixed(6));
   sockets[name] = { bone: J.nodes[skin.joints[j]].name, mesh: frame.map(x => +x.toFixed(6)), local: { p: r(d.t), q: r(d.q), s: r(d.s) } };
 };
@@ -50,6 +66,11 @@ for (const s of ['r', 'l']) {
   const { centroid, axes } = pca(pts);
   let L = axes[0]; const tipRef = jpos('middle_03_' + s) || jpos('middle_01_' + s) || centroid; if (dot(L, sub(tipRef, wrist)) < 0) L = scl(L, -1);
   let Wd = norm(sub(axes[1], scl(L, dot(axes[1], L)))); const th = jpos('thumb_01_' + s) || jpos('thumb_02_' + s); if (th && dot(Wd, sub(th, wrist)) < 0) Wd = scl(Wd, -1);
+  // adjust { axes: 'bones' }: a round mitten / claw hand has no long axis to measure — take the knuckle direction from
+  // wrist → middle_01 and the thumb side from pinky_01 (or ring_01) → index_01
+  const byBones = ADJ['grip_' + s]?.axes === 'bones', m1 = jpos('middle_01_' + s), i1b = jpos('index_01_' + s), p1b = jpos('pinky_01_' + s) || jpos('ring_01_' + s);
+  if (byBones && m1 && i1b && p1b) { L = norm(sub(m1, wrist)); const w = sub(i1b, p1b); Wd = norm(sub(w, scl(L, dot(w, L)))); }
+  else if (byBones) console.warn('hand', s, ': axes from bones need middle_01, index_01 and pinky_01 / ring_01');
   const N = scl(norm(cross(L, Wd)), s === 'r' ? -1 : 1);                       // palm normal (anatomy: chirality per side)
   // robust sizes: only the hand in front of the wrist (gauntlet cuffs and flares behind it are ignored), percentiles
   const noThumb = cloud(new RegExp(`^(hand|(index|middle|ring|pinky)_(0[1-3]|metacarpal))_${s}$`));
@@ -102,6 +123,6 @@ if (chestPts.length) {
 }
 
 const all = fs.existsSync(OUT) ? JSON.parse(fs.readFileSync(OUT, 'utf8')) : {};
-all[key] = { file: file.split(/[\\/]/).pop(), metresPerUnit: +M.toFixed(6), lookScale: LOOK_SCALE, bodyHeightScene: +heightScene.toFixed(6), hands, sockets };
+all[key] = { file: file.split(/[\\/]/).pop(), metresPerUnit: +M.toFixed(6), lookScale: LOOK_SCALE, bodyHeightScene: +heightScene.toFixed(6), hands, ...(Object.keys(ADJ).length ? { adjust: ADJ } : {}), sockets };
 fs.writeFileSync(OUT, JSON.stringify(all, null, 1));
 console.log(key, 'sockets', Object.keys(sockets).join(','), '| hands', JSON.stringify(hands), '| m/unit', M.toFixed(4));

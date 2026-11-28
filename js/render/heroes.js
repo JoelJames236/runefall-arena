@@ -18,6 +18,8 @@ import { consolidate } from './consolidate.js';
 import { CHAMPION_MODELS, RACE_HEIGHT, championModel, loadChampion, setRetargetSource, analyse, retargetClip } from './champions.js';
 import { preloadCreatures } from './creatures.js';
 import { loadAttackAnims, ANIM_CLIPS, RAW_CLIPS, ATTACK_ANIMS, animSource, loadManifest, MANIFEST_CLIPS, MANIFEST_RAW, clipMeta, clipSource, attacksFor, idleFor, resolveClip, abilityClips } from './attack-anims.js';
+import { BowRig, bowEvents } from './bow.js';
+import { GunAim, gunEvents } from './gun.js';
 export { ANIM_CLIPS }; // for the test harness (cut times)
 import { validSpec } from '../data/classes.js';
 
@@ -395,7 +397,7 @@ const DEG = Math.PI / 180;
 // the hand pose an item asks for (an item entry of the GLB may name its own)
 function itemPose(id, it) {
   if (it && HAND_POSES[it.pose]) return it.pose;
-  const n = String(id).toLowerCase();
+  const n = String(it?.name || id).toLowerCase(); // the item's own name: a look id can be an old stand-in (the priests' sunmace is a staff)
   if (/wand/.test(n)) return 'wand_pinch';
   if (/blunderbuss|rifle|musket|gun/.test(n)) return 'trigger';
   if (/crossbow/.test(n)) return 'fist_1h';
@@ -600,13 +602,17 @@ export class Character {
     // weapons: grips are solved from the hand's pose in the idle clip, so a weapon points
     // the intended world direction at rest and then simply follows the hand bone.
     this.weapons = {};
-    this.offHand = look.weapons.some(w => /shield|tome|relic|fireOrb/i.test(w)); // the left hand holds something that stays in guard
     // an assembled champion already carries (some of) its items in its skin: those get no code-built weapon
     const merged = this.assembled ? this.mergedItems(look) : {};
+    // and its items are its weapons: a look weapon without an item in the skin is not built in code (it would be a second
+    // weapon), and a hand item no look weapon names joins under its own name (the Sharpshooter's blunderbuss: the look
+    // still says longbow for the live model)
+    const wlook = this.assembled ? { ...look, weapons: this.itemWeapons(look, merged) } : look;
+    this.offHand = wlook.weapons.some(w => /shield|tome|relic|fireOrb/i.test(w) || /tome|relic|orb/i.test(merged[w]?.name || '')); // the left hand holds something that stays in guard
     this.mixer0 = new THREE.AnimationMixer(body);
     const rest = this.mixer0.clipAction(this.clip(look.idle).full); rest.play(); this.mixer0.update(0.01);
     this.root.updateMatrixWorld(true);
-    for (const w of look.weapons) {
+    for (const w of wlook.weapons) {
       if (merged[w]) { this.weapons[w] = this.itemMarker(w, merged[w]); continue; }
       const wp = makeWeapon(w, look), gp = (this.generated && GRIP_GEN[w]) || GRIP[w];
       if (GRIP2[w] !== undefined) { const g2 = new THREE.Object3D(); g2.name = 'grip2'; g2.position.y = GRIP2[w]; wp.add(g2); wp.userData.grip2 = g2; } // two-hand IK target
@@ -618,9 +624,11 @@ export class Character {
       bone.add(wp);
       this.weapons[w] = wp;
     }
-    this.fistGrips(look);
-    if (this.assembled) this.setupHands(look, merged);
+    this.fistGrips(wlook);
+    if (this.assembled) this.setupHands(wlook, merged);
+    if (this.assembled) this.bow = BowRig.from(this); // a rigged bow in the skin: string, limbs and arrow follow the draw (bow.js)
     this.setupIK(merged);
+    if (this.assembled) this.gun = GunAim.from(this); // a gun in the skin (the Sharpshooter's blunderbuss): shouldered and fired (gun.js; reads the IK's grip2)
     // class armor, fitted to this body in the same rest pose
     this.armor = (look.noArmor || champ) ? null : equipArmor(this, cls, makeMaterials(TEX), spec);
     rest.stop(); this.mixer0.uncacheRoot(body); this.mixer0 = null;
@@ -653,8 +661,8 @@ export class Character {
     this.cur = null;   // active one-shot { kind, name, t, dur, full, weight }
     this.deadT = 0; this.vic = false; this.hitT = 0; this.hitBig = 0;
     const W = this.weapons, tipOf = k => W[k] && (W[k].userData.tip || W[k]);
-    this.focus = ['frostwand', 'firewand', 'stormmace', 'relic', 'archstaff', 'flamestaff', 'sunhammer', 'holysword', 'cleaver', 'sunmace', 'fireOrb', 'bonestaff', 'druidstaff', 'crossbow', 'bow', 'longbow', 'orcaxe', 'stormaxe', 'runesword', 'greatsword', 'warAxe', 'greatAxe', 'fang'].map(tipOf).find(Boolean) || this.bones.hand_r;
-    this.tipR = ['orcaxe', 'frostwand', 'firewand', 'stormmace', 'runesword', 'sunhammer', 'holysword', 'cleaver', 'greatsword', 'warAxe', 'greatAxe', 'fang', 'stormaxe', 'sunmace', 'archstaff'].map(k => W[k]?.userData.tip).find(Boolean);
+    this.focus = ['frostwand', 'firewand', 'stormmace', 'relic', 'archstaff', 'flamestaff', 'sunhammer', 'holysword', 'cleaver', 'sunmace', 'fireOrb', 'bonestaff', 'druidstaff', 'blunderbuss', 'crossbow', 'bow', 'longbow', 'orcaxe', 'stormaxe', 'runesword', 'greatsword', 'warAxe', 'greatAxe', 'fang'].map(tipOf).find(Boolean) || this.bones.hand_r;
+    this.tipR = ['orcaxe', 'frostwand', 'firewand', 'stormmace', 'runesword', 'sunhammer', 'holysword', 'cleaver', 'greatsword', 'warAxe', 'greatAxe', 'fang', 'stormaxe', 'sunmace', 'archstaff', 'bonestaff', 'druidstaff', 'blunderbuss'].map(k => W[k]?.userData.tip).find(Boolean);
     this.tipL = (W.fangL || W.warAxeL || W.stormaxeL || W.runeswordL)?.userData.tip;
     this.tmpQ = new THREE.Quaternion(); this.tmpE = new THREE.Euler();
     this.setLoco(this.idle, 0);
@@ -743,6 +751,14 @@ export class Character {
     }
     return out;
   }
+  // the weapon list of an assembled champion: the look's weapons that found an item in the skin, then every hand item
+  // (grip_* / shield_*) no look weapon took, under its own name. Items on other sockets (the arrow on nock_r) stay out.
+  itemWeapons(look, merged) {
+    const items = (Array.isArray(this.champ?.remodel?.items) ? this.champ.remodel.items : []).filter(it => it && it.name);
+    const taken = new Set(Object.values(merged)), out = look.weapons.filter(w => merged[w]);
+    for (const it of items) if (!taken.has(it) && /^(grip|shield)_[lr]$/i.test(String(it.socket || '')) && !merged[it.name]) { merged[it.name] = it; out.push(it.name); }
+    return out;
+  }
   // a merged item's stand-in in this.weapons: an empty on its socket joint whose userData.tip is the item's tip empty
   // (its fx_core for shields / items without a tip), so focus, tipR / tipL, weaponTipWorld and trails keep working
   itemMarker(w, it) {
@@ -802,12 +818,15 @@ export class Character {
   // wrist lock by its weight) → shield roll (reads the forearm's world rotation, which the IK may have moved) → fingers
   // (local rotations under the hands, independent of the arm). The body's procedural layers that run after this
   // (hunch, hit jolt, stun sway on spine / head, strafe yaw) turn both arms together, so the hands stay on the haft.
-  handLayer(dt) {
+  // late: called from update(), whose bow layer runs after the body's procedural layers (below) instead of here
+  handLayer(dt, late = false) {
     for (const S of this.layerSaved) S.q.copy(S.node.quaternion); // the animation's own values (restored before the next mixer update)
     if (this.wristLock) this.wristLock.node.quaternion.slerp(this.wristLock.rest, HAND_LAYER.wristLock);
     if (this.gripTurn?.length) this.turnGrips(dt);
     if (this.ik) this.armIK(dt);
     if (this.shieldUp) this.uprightShield();
+    if (this.bow && !late) this.bow.update(dt); // a still pose (viewer): string → the right hand's nock, limbs, arrow (bow.js)
+    if (this.gun && !late) this.gun.update(dt); // a still pose (viewer): an rf clip's stock on the shoulder (gun.js)
     const bt = Math.max(1e-3, HAND_LAYER.blend), q = _hq, r = _hr, a = _ha;
     for (const h of this.hands || []) {
       const P = h.pose && HAND_POSES[h.pose];
@@ -1109,6 +1128,8 @@ export class Character {
     if (fullA) { fullA.reset(); fullA.setLoop(THREE.LoopOnce, 1); fullA.clampWhenFinished = true; fullA.time = t0; fullA.timeScale = a.timeScale; fullA.play(); }
     this.prevAct = this.cur;
     this.cur = { kind, name, id: base, t: 0, len: pre ? lead + (len - I) / ts : (len - t0) / ts, a, fullA, full, w: 0, ts, pre: pre ? lead : 0 };
+    if (this.bow) { this.cur.bowEv = bowEvents(base, I ?? null, kind === 'attack'); this.cur.bowRel = this.cur.bowEv?.release ?? null; } // bow.js: draw / release markers
+    if (this.gun) { this.cur.gunEv = gunEvents(base, I ?? null, kind === 'attack'); this.cur.gunRel = this.cur.gunEv?.release ?? null; } // gun.js: the shot (an rf clip's release, else the impact)
     this.act = this.cur;
     this.lastSide = own && m ? (m.hand === 'l' ? 1 : 0) : this.side;
   }
@@ -1266,7 +1287,7 @@ export class Character {
     // hand layer (assembled champions: fingers on the merged items, shield wrist lock; two-hand IK): after the weapons'
     // turn in the fist above, so the IK reads grip2 where the weapon is this frame
     if (this.ik) this.ik.want = this.ikWant(c, actW, castPose, castA);
-    if (this.layerSaved) this.handLayer(dt);
+    if (this.layerSaved) this.handLayer(dt, true);
 
     // ---- procedural layers on top of the animation
     const b = this.bones;
@@ -1286,6 +1307,12 @@ export class Character {
     const crouch = knee && !dying && !st.air;
     this.body.position.y = this.baseY - (crouch ? 0.2 * -knee * this.look.scale : 0); // keep the feet on the ground
     if (crouch) { const k = knee; this.addRot(b.thigh_l, k, 0, 0); this.addRot(b.thigh_r, k, 0, 0); this.addRot(b.calf_l, -k * 1.6, 0, 0); this.addRot(b.calf_r, -k * 1.6, 0, 0); this.addRot(b.foot_l, k * 0.6, 0, 0); this.addRot(b.foot_r, k * 0.6, 0, 0); }
+    // a rigged bow (bow.js): the draw — procedural (chest side-on, both arms by IK, aimed on the final spine after the
+    // hunch and strafe yaw above) or a clip's own — then the string, limbs and arrow; picks the right hand's pose
+    if (this.bow) this.bow.update(dt, st);
+    // a gun (gun.js): shouldered, aimed and fired on top of the clip (or an rf clip's stock kept on the shoulder), on the
+    // final spine as the bow
+    if (this.gun) this.gun.update(dt, st);
     // props
     const T = this.time;
     for (const w of Object.values(this.weapons)) {
@@ -1324,6 +1351,15 @@ export class Character {
     bone.quaternion.multiply(this.tmpQ);
   }
 
-  focusWorld(out = new THREE.Vector3()) { return (this.focus || this.root).getWorldPosition(out); }
+  // a gun holder's focus is its muzzle — while the gun is down, where the shouldered muzzle will be (gun.js), so the
+  // shot's flash at the click is where the gun fires from
+  focusWorld(out = new THREE.Vector3()) { return this.gun ? this.gun.focusWorld(out) : (this.focus || this.root).getWorldPosition(out); }
+  // a rigged bow (bow.js): true while the playing shot's arrow is still on the string (vfx.js holds its projectile
+  // back until the release); arrowLaunch: where the arrow's tip was at the last release (world), else the focus.
+  // A gun (gun.js): true until the shot leaves the muzzle (the procedural aim's shot, an rf clip's release); arrowLaunch:
+  // the muzzle (and a point 0.1 m behind it on the bore)
+  shotPending() { const c = this.cur; if (this.gun) return this.gun.pending(); return !!(this.bow && c && !c.out && c.bowRel != null && c.a.time < c.bowRel - 1e-4); }
+  arrowLaunch(out = new THREE.Vector3(), outNock = null) { return this.bow && this.bow.shots ? this.bow.launchWorld(out, outNock) : this.gun && this.gun.shots ? this.gun.launchWorld(out, outNock) : this.focusWorld(out); }
+  shotsFired() { return this.bow ? this.bow.shots : this.gun ? this.gun.shots : 0; }
   weaponTipWorld(out = new THREE.Vector3()) { const o = (this.lastSide === 1 && this.tipL) ? this.tipL : (this.tipR || this.bones.hand_r); return o.getWorldPosition(out); }
 }

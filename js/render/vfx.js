@@ -25,7 +25,7 @@ const PROJ_STYLE = {
   frostbite: { color: 0xa8e4ff, core: 0xeaffff, size: 0.3, trail: 0x7ac8ff, stretch: 2.2, shard: true },
   shadow_bolt: { color: 0xa060ff, core: 0xe8d0ff, size: 0.32, trail: 0x5a1aa0, caster: true, orbit: 2 },
   mind_blast: { color: 0x9a4aff, core: 0xf0e0ff, size: 0.52, trail: 0x4a0a8a, rays: true, halo: true },
-  arrow: { color: 0xd8c890, core: 0xfff8e0, size: 0.16, trail: 0x8a7a50, stretch: 6, shard: true, small: true },
+  arrow: { color: 0xd8c890, core: 0xfff8e0, size: 0.16, trail: 0x8a7a50, stretch: 6, shard: true, small: true, item: 'arrow' }, // item: the arrow model once loaded
   crossbow_bolt: { color: 0xc8c0b0, core: 0xffffff, size: 0.2, trail: 0x6a6050, stretch: 6, shard: true, small: true },
   bone_bolt: { color: 0xc8ffb0, core: 0xf0ffe8, size: 0.3, trail: 0x4a8a3a, caster: true, shard: true },
   bone_spear: { color: 0xe8f0d0, core: 0xffffff, size: 0.28, trail: 0x7aff6a, stretch: 4, shard: true },
@@ -162,6 +162,7 @@ export class VFX {
     this.glow = new Pool(scene, 5000, softTex(), THREE.AdditiveBlending, 10);
     this.smoke = new Pool(scene, 1200, smokeTex(), THREE.NormalBlending, 9);
     this.effects = [];
+    this.shotFlash = []; // ranged flashes waiting for a drawn bow / shouldered gun to fire (heroes.js shotPending)
     this.projMeshes = new Map();
     this.zoneMeshes = new Map();
     this.buffFx = new Map();   // fighter id -> Map(key -> object)
@@ -174,6 +175,21 @@ export class VFX {
     };
     this.lightPool = [];
     for (let i = 0; i < 4; i++) { const L = new THREE.PointLight(0xffffff, 0, 14, 2); scene.add(L); this.lightPool.push({ L, t: 1, dur: 1, peak: 0 }); }
+    // the Beastmaster's arrow (assets/models/items/arrow.glb, 69 tris, the one nocked on its bow): flying 'arrow'
+    // projectiles are drawn with it once it has loaded (until then, or without it, the glowing shard)
+    this.arrowItem = null;
+    import('three/addons/loaders/GLTFLoader.js').then(({ GLTFLoader }) => new GLTFLoader().load('assets/models/items/arrow.glb', g => {
+      let mesh = null; g.scene.traverse(o => { if (!mesh && o.isMesh) mesh = o; });
+      const tip = g.scene.getObjectByName('tip');
+      if (mesh) this.arrowItem = { geometry: mesh.geometry, material: mesh.material, len: tip ? tip.position.y : 0.85 };
+    }, undefined, () => {})).catch(() => {});
+  }
+  // a flying arrow: the item model with its tip at the group's origin, the shaft behind it along −Z (the group looks
+  // along its flight); its own material copy (the projectile cleanup disposes materials)
+  arrowMesh() {
+    const A = this.arrowItem, g = new THREE.Group(), m = new THREE.Mesh(A.geometry, A.material.clone());
+    m.rotation.x = Math.PI / 2; m.position.z = -A.len; g.add(m); g.userData.len = A.len;
+    return g;
   }
 
   setScale(h) { this.glow.mat.uniforms.scale.value = h * 0.9; this.smoke.mat.uniforms.scale.value = h * 0.9; }
@@ -307,12 +323,14 @@ export class VFX {
       const st = PROJ_STYLE[p.kind] || PROJ_STYLE.flame_burst;
       if (!m) {
         const g = new THREE.Group();
-        const core = new THREE.Mesh(st.rock ? this.G.rock : (st.shard || st.axe) ? this.G.shard : this.G.sphereLo,
+        const item = st.item === 'arrow' && this.arrowItem;
+        const core = item ? this.arrowMesh() : new THREE.Mesh(st.rock ? this.G.rock : (st.shard || st.axe) ? this.G.shard : this.G.sphereLo,
           st.axe ? new THREE.MeshStandardMaterial({ color: st.metal || 0x8a8078, roughness: 0.35, metalness: 0.9, emissive: st.emissive || 0, emissiveIntensity: st.emissive ? 1.1 : 0 }) :
           st.rock ? new THREE.MeshStandardMaterial({ color: 0x3a2010, emissive: 0xff4a0a, emissiveIntensity: 1.5, flatShading: true }) : st.shard ? new THREE.MeshStandardMaterial({ color: 0xcff4ff, emissive: 0x6ac8ff, emissiveIntensity: 1.2, roughness: 0.1 }) : new THREE.MeshBasicMaterial({ color: st.core }));
-        const halo = new THREE.Mesh(this.G.sphereLo, this.addMat(st.color, 0.5));
-        core.scale.setScalar(st.size * (st.rock ? 0.6 : st.shard ? 0.35 : 0.5)); halo.scale.setScalar(st.size);
-        if (st.stretch) { core.scale.z = st.size * st.stretch * 0.4; halo.scale.z = st.size * st.stretch * 0.6; }
+        const halo = new THREE.Mesh(this.G.sphereLo, this.addMat(st.color, item ? 0.22 : 0.5));
+        if (!item) core.scale.setScalar(st.size * (st.rock ? 0.6 : st.shard ? 0.35 : 0.5)); halo.scale.setScalar(st.size);
+        if (st.stretch) { if (!item) core.scale.z = st.size * st.stretch * 0.4; halo.scale.z = st.size * st.stretch * 0.6; }
+        if (item) halo.position.z = -0.3 * st.size * st.stretch; // a faint streak along the shaft, behind the head
         if (st.axe) { core.scale.set(st.size * 0.7, st.size * 0.25, st.size * 1.1); halo.scale.setScalar(st.size * 0.6); halo.material.opacity = 0.15; }
         g.add(core, halo);
         if (st.big) { const ring = new THREE.Mesh(this.G.torus, this.addMat(st.color, 0.8)); ring.scale.setScalar(st.size * 1.3); g.add(ring); g.userData.ring = ring; }
@@ -327,9 +345,24 @@ export class VFX {
         g.userData.core = core;
         this.scene.add(g); this.projMeshes.set(p.id, g); m = g;
       }
+      // A champion drawing a rigged bow (heroes.js shotPending, bow.js) still has this arrow on the string: the arrow
+      // is held back (hidden) until the clip's release, then leaves from where the nocked arrow was (its tip) and
+      // catches up with the true flight. Without a release within 0.4 s it starts from the focus as below.
+      const owner = chars && chars[sp.owner];
+      if (fresh && owner && owner.shotPending && owner.shotPending()) { m.userData.wait = owner; m.userData.waitT = 0; m.userData.waitN = owner.shotsFired(); m.visible = false; }
+      if (m.userData.wait) {
+        const w = m.userData.wait;
+        if (w.shotPending() && (m.userData.waitT += dt) < 0.4) { m.userData.prev.set(sp.x, sp.y, sp.z); continue; }
+        m.userData.wait = null; m.visible = true;
+        const fired = w.shotsFired() > m.userData.waitN, nk = new THREE.Vector3(), h = fired ? w.arrowLaunch(new THREE.Vector3(), nk) : w.focusWorld(new THREE.Vector3());
+        const off = new THREE.Vector3(h.x - sp.x, h.y - sp.y, h.z - sp.z);
+        if (off.lengthSq() < 400) { m.userData.off = off; m.userData.offT = -dt; m.userData.prev.set(h.x, h.y, h.z); m.position.copy(m.userData.prev); } // -dt: this frame shows it on the string
+        const len = fired ? h.distanceTo(nk) : 0, core = m.userData.core; // the flying arrow as long as the nocked one, along it
+        if (len > 0.2 && core.userData.len) { core.scale.setScalar(len / core.userData.len); m.lookAt(h.x * 2 - nk.x, h.y * 2 - nk.y, h.z * 2 - nk.z); }
+      }
       // The sim launches a projectile from the caster's chest; show it leaving the weapon tip / casting hand
       // instead and let it merge into the true flight path over the first moments.
-      if (fresh && chars && chars[sp.owner] && chars[sp.owner].focusWorld) {
+      else if (fresh && owner && owner.focusWorld) {
         const h = chars[sp.owner].focusWorld(new THREE.Vector3());
         const off = new THREE.Vector3(h.x - sp.x, h.y - sp.y, h.z - sp.z);
         if (off.lengthSq() < 9) { m.userData.off = off; m.userData.offT = 0; m.userData.prev.set(h.x, h.y, h.z); m.position.copy(m.userData.prev); }
@@ -776,8 +809,10 @@ export class VFX {
   autoFx(ev, ctx, at, handPos) {
     const F = ctx.fighters, src = F[ev.id]; if (!src) return;
     if (ev.ranged) {
-      const p = handPos(ev.id);
       const c = { mage: 0xb98cff, priest: 0xffe680, shaman: 0x7ae0ff, hunter: 0xd8c890, necromancer: 0x9aff7a, druid: 0xb8ff6a }[src.cls] || 0xffffff;
+      const ch = ctx.chars && ctx.chars[ev.id];
+      if (ch && ch.shotPending && ch.shotPending()) { this.shotFlash.push({ ch, n: ch.shotsFired(), c, t: 0 }); return; } // flashes on the shot
+      const p = handPos(ev.id);
       this.burst(p.x, p.y, p.z, [c, 0xffffff], 16, 3, 0.35, 0.3, { drag: 3 }); this.sphereFlash(p.x, p.y, p.z, c, 0.1, 0.55, 0.16, 0.45);
       if (src.cls === 'shaman') { const dx = ev.dx ?? Math.sin(src.yaw), dz = ev.dz ?? Math.cos(src.yaw); this.beam(p.clone(), new THREE.Vector3(p.x + dx * 1.6, p.y, p.z + dz * 1.6), 0x7ae0ff, 0.12, 0.03, 0.4); } // a crackle along the aim
     } else {
@@ -1026,7 +1061,17 @@ export class VFX {
     }
   }
 
-  update(dt) { this.glow.update(dt); this.smoke.update(dt); this.updateEffects(dt); }
+  update(dt) { this.flushShotFlashes(dt); this.glow.update(dt); this.smoke.update(dt); this.updateEffects(dt); }
+  // a held ranged flash goes off where and when the shot leaves (the bow's nock / the gun's muzzle), at most 0.5 s late
+  flushShotFlashes(dt) {
+    for (let i = this.shotFlash.length - 1; i >= 0; i--) {
+      const f = this.shotFlash[i], fired = f.ch.shotsFired() > f.n;
+      if (!fired && (f.t += dt) < 0.5) continue;
+      const p = fired ? f.ch.arrowLaunch(new THREE.Vector3()) : f.ch.focusWorld(new THREE.Vector3());
+      this.burst(p.x, p.y, p.z, [f.c, 0xffffff], 16, 3, 0.35, 0.3, { drag: 3 }); this.sphereFlash(p.x, p.y, p.z, f.c, 0.1, 0.55, 0.16, 0.45);
+      this.shotFlash.splice(i, 1);
+    }
+  }
 }
 
 export { SCHOOL_COLOR };

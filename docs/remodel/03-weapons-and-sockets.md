@@ -110,6 +110,22 @@ lengths, then checked by eye in the viewer and stored.
    removed (Tripo/UE skeletons often carry 0.01 / 100 factors).
 7. The viewer (`viewer.html`) gets a **socket editor**: show every socket as a small RGB axis tripod, a 34 mm test
    cylinder in each grip, drag/rotate with sliders, "copy JSON".
+8. **Hand corrections that survive a re-fit** (Phase 3, 2026-11-28): very wide gauntlets, mitten and claw hands fool
+   the shape measure (the PCA's long axis is no longer the knuckle line). Each champion's entry in
+   `assets/models/champions/champions.json` may carry `adjust` per socket, passed to `tools/fit-sockets.mjs --adjust`
+   by `tools/build-champion.mjs`: `move` = metres along the fitted socket's own axes, then `rx` / `ry` / `rz`
+   degrees about them (+rz turns +X toward +Y), and `axes: 'bones'` takes L from wrist → `middle_01` and W from
+   `pinky_01` → `index_01` instead of the vertex shape. Shipped (measured by the QA agents, finger gaps of the middle
+   phalanges against the handle): Fury `grip_r` rz +28° / `grip_l` rz −30° (the two axes were 57° apart), Enhancement
+   −24° / −17°, Protection Warrior `grip_r` move [+30, 0, +20] mm, Arms [+15, 0, +20], Executioner [+20, 0, +70]
+   (the haft floated in front of the fingers), Crusader [+15, 0, +15], Elemental [0, 0, +25], Fire Mage [−4, 0, +4],
+   Restoration Druid `axes: 'bones'`. Result: every grip within the accepted paladin's numbers (worst finger ≤ 12 mm
+   into the handle, no gap over ~23 mm).
+9. **Hand roll in the retarget**: a body generated with thumbs-up palms (the orc warrior: 88° off) held every item
+   rolled by that angle in every clip. `js/render/champions.js` `analyse()` aligns the forearm (half) and hand
+   (full) roll of assembled champions to the UAL body's knuckle line — always the UAL body, not the clip's own
+   source: the stance-set clips were tuned on the palms-down paladin, and their master skeleton has thumbs-up hands.
+   A turn over 120° means a mirrored finger chain in the rig and is left alone.
 
 ### 3.3 Creature sockets (quadrupeds, pets, forms)
 
@@ -196,6 +212,34 @@ arrow-shelf side (the arrow rests on the left of the riser for a right-handed ar
 with the `bow_grip` pose. The string is 2 thin quads skinned to `limb_top`/`string_mid`/`limb_bot` (no lines).
 Only the Beastmaster carries a bow; the Sharpshooter's gun is a rigid item (§4.5).
 
+**Built (2026-11-28)** — `tools/rig-bow.mjs` → `assets/models/items/bow_rigged.glb` (bow.glb kept): 910 tris (898 bow +
+a 12-tri triangular-prism string in two open segments, top → `string_mid` → bottom; the modelled 2-tri sliver string
+removed), limbs blended from `bow_root` over |y| 0.07–0.13. Measured on the model (the table above is wrong about z):
+string ends (−0.011, 0.523, 0.099) / (−0.003, −0.490, 0.124), `string_mid` at (−0.007, 0, 0.111) = brace 111 mm,
+limb pivots at the riser centre (y ±0.10). **Bow space is not the grip frame**: in a real hold the left fist's knuckles
+(grip_l +X) point at the target, so the string side is grip −X; the GLB is written in grip space with `bow_root`'s bind
+frame turned −90° about Y (bow +Z = grip −X, bow +X = grip +Z) — today's Tripo bow clip draws the right hand along
+grip_l −X, which confirms it. `assemble-champion` takes the rigged bow on `grip_l` (its 4 bones join the champion's
+skin, 1 mesh / 1 primitive kept; LODs keep the whole string: open prism ends are locked) and the arrow on its own joint
+`arrow` under `nock_r` (derived from grip_r + the index / middle DIP joints in `bow_draw` unless sockets.json has one).
+The draw itself is `js/render/bow.js` (string → `nock_r` clamped to 0.80 m from the grip, limbs ≤ 14°, spring-back
+0.06 s, arrow aimed at `nock_rest`, hidden from the release to the next nock); strip: `docs/images/bow-draw-test.jpg`.
+Measured on the model: `nock_rest` is at bow (−0.051, +0.060, −0.024) m — the arrow shelf is on bow **−X** (the
+archer's left of the riser), not +X as the convention above says.
+
+**Procedural draw (2026-11-28, until the `bw` set exists; 05 §4.10)** — `BowDraw` in `bow.js`, run by heroes.js after
+the body's procedural layers (hunch, strafe yaw) so it aims on the final spine. A ranged shot whose clip has no bow
+markers is drawn by a layer on top of whatever plays: the chest turns 55° side-on (bow shoulder leading; spine_01/02/03
+about world up), the head turns back onto the target, and both arms are posed by two-bone IK. Bow arm: the bow upright
+with an 8° cant, string toward the archer, placed so `nock_rest` lies on the arrow line 0.68 m ahead of the anchor
+(shortened to what the bow arm reaches: ≈ 0.57 m on the Beastmaster). String hand: `nock_r` hooks the string, draws
+back along the arrow line to the anchor by the jaw (head joint + (−0.05, −0.05, +0.11) m in the aim frame), looses on
+the clip's release (RANGED_LEAD after the click: the frame vfx.js lets the arrow fly from the nocked arrow), follows
+through 12 cm back, reaches to the back quiver (the next arrow appears in the hand at 0.32 s), nocks it (0.60 s), draws
+again (full at 1.0 s) and holds until 2.4 s after the loose (a shot in that time looses at once), then lets the string
+down and blends out over 0.3 s. Any other action (an ability, a dash), a stun, a cast or death stops it. Tuning: `DRAW`
+in `bow.js`. Strip: `docs/images/bow-draw-beastmaster.jpg`.
+
 ### 4.5 Guns
 
 The Sharpshooter's `blunderbuss` is the only gun: a rigid item (no bones; the flint hammer is part of the mesh and
@@ -211,6 +255,26 @@ never moves — the half-cock in `rf_shot` is hand motion plus a spark), held in
 | Named empties | `muzzle` (centre of the bell's mouth, +Y out of the bore: projectile origin and muzzle flash; the effect system reads it as `tip`), `grip2` (centre of the left hand's grip on the fore-end, frame = a left-hand grip frame), `stock` (centre of the butt plate: shoulder contact), `fx_core` (the flash pan: slow-match glow, priming flash) |
 | Shoulder contact | in aimed clips (`rf_shot`, `rf_aim_*`) `stock` sits on the front of the right shoulder within 3 cm of the deltoid surface (motion strip, §8) |
 | Ammunition | none modelled: pellets and slugs are effects (`06` §7); the cartridges and powder horn belong to the body (`02`) |
+
+**Procedural aim (2026-11-28, until the `rf` set exists; 05 §4.11)** — `GunAim` in `js/render/gun.js` (built like the bow's
+`BowDraw`, sharing its IK helpers), run by heroes.js after the body's procedural layers. A shot whose clip has no gun markers
+(today's generic 'bow' attack, also Serpent / Concussive Shot and Piercing Volley, which play 'attack') shoulders the gun on
+top of whatever clip plays, over the time left to the release (RANGED_LEAD = 0.14 s after the click): the chest turns 25°
+side-on (left shoulder leading), the bore goes onto the aim (the facing; `aimAt` pitches it), `stock` onto the shoulder
+pocket (upperarm_r + (0.03 in, −0.12 down, 0.07 forward) m in the chest's frame — low, because the butt plate is 0.28 m tall:
+its centre sits by the armpit, its heel at the top of the shoulder, and the comb comes under the cheek), the right fist on
+`grip_r` and the left hand on `grip2` by two-bone IK (slid back ≤ 0.12 m along the bore when out of reach), the head turns
+onto the target and leans ≤ 20° so the right eye comes 5 cm over / 7 cm left of the grip line (cheek on the comb). It fires on
+the release — at once when the gun is already up — and vfx.js holds the projectile until then and starts it at `muzzle`;
+recoil 0.12 s (muzzle +7° about the stock, chest rocked back 5°, kick from the frame after the shot); the aim is held 2.4 s
+after the last shot (a held auto attack, 2.0 s, keeps it up and fires on the click), then lowered over 0.35 s. Aimed Shot's
+cast holds it shouldered. Abilities / dashes / stuns / other casts / death / victory stop it. While the gun is down the
+focus (the click's flash) is where the shouldered muzzle will be. Measured (viewer and a `?v2=1` duel, standing, strafing,
+sprinting, backpedalling, jumping): at the shot the bore is within 1° of the target in yaw (≈ 2.5° in pitch at 12 m: the
+aim is level), `stock` 0.8–2.6 cm from the shoulder's skin, the left hand on `grip2` (≤ 3 cm slide). Tuning: `GUN` in
+`gun.js`. Strip: `docs/images/gun-aim-sharpshooter.jpg`. Note: the `muzzle` (and `fx_core`) empties sit at x −0.169 m,
+≈ 9 cm above the bell's centre (the bore is at x ≈ −0.07), so the flash starts at the bell's upper rim; the bore direction is
+taken as grip-space +Y (the pan → muzzle line is 8° off it: the pan sits on the lock side).
 
 ---
 
@@ -311,7 +375,15 @@ is packed into **its champion's texture atlas** (the right half of the 2048×102
 from `tools/make-arrow.mjs`). Handles are thinned to the Ø above (`handleFit`); a **curved shield's back plane is its
 rearmost point** (`"back": "rearmost"`, tower shield — the plate's centre cut 8–12 cm into the forearm); several heads came
 out bigger than the table (orc axe bit 0.49 m, headsman bit 0.59, hammer head 0.97, staff heads 0.7–1.3 m wide) and stay
-until they are judged on their champions (Phase 3). The bow is rigid until its rig (§4.4) is built with the Beastmaster.
+until they are judged on their champions (Phase 3). **Judged 2026-11-28**: `item-prep` `headScale` shrinks a head
+about its lower end while the item keeps its length (the shaft under it stretches): `sun_staff` ×0.45 (wings 1.32 →
+0.60 m), `bonestaff_summoner` ×0.5 (skull 0.94 → 0.47 m; its knobby handle thinned within 8 cm of the grip),
+`sunhammer` ×0.55 (head 0.97 × 0.47 → 0.53 × 0.26 m); `headsman_axe` 1.70 → 1.35 m (it was 1.14× the dwarf's height;
+`grip2` −0.33); `orcshield` takes its back plane on the rim (`"back": "rearmost"`, a 0.29 m deep bowl: the rim cut the
+forearm by up to 96 mm); the tomes sit with the back cover on the palm (`origin.offset` z −0.056 / −0.041); the
+blunderbuss's `muzzle` is the bell's centre 3 cm in from the rim (the top slice of the slanted bell gave its upper
+rim, 9 cm high). The others stay as they are (the void staff's 0.74 m head and the druid staff's 0.87 m cradle read
+well). The bow is rigid until its rig (§4.4) is built with the Beastmaster.
 
 Ids keep today's code names where one model covers one spec; a new id gives each spec its own silhouette, as in
 WoW where two specs of one class never share a weapon look. Total: **24 item models**, ≈ 20,400 triangles

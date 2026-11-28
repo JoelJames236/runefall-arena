@@ -11,7 +11,11 @@
 // Retarget, per source bone s mapped to target bone t (rest world rotations Ws / Wt):
 //   q_t = inv(Wt[parent(t)]) · Ws[parent(s)] · q_s · inv(Ws[s]) · Wt[t]
 // Wt is first aligned (swing only) so each target bone points the same way as its source bone at
-// rest, which makes an A-pose source and a T-pose target line up.
+// rest, which makes an A-pose source and a T-pose target line up. Assembled champions (items on socket joints) also
+// align the forearm / hand roll: a body generated with thumbs-up palms would otherwise hold its items rolled by
+// the same angle in every clip (Phase 3 QA: the orc warrior's shield and axe 77–88° off). The roll is always measured
+// against the UAL body (palms down), not the clip's own source: the stance-set clips were tuned on the palms-down
+// paladin, and their master skeleton has thumbs-up hands (aligning to it turned every hand ~100° in those clips).
 import * as THREE from 'three';
 
 // spec key -> GLB (relative to assets/models/champions/). Missing / failed files fall back to the old champion.
@@ -45,6 +49,22 @@ export const CHAMPION_MODELS = {
 // (applied on top of the class look's scale)
 export const RACE_HEIGHT = { dwarf: 0.8 };
 const DIR = 'assets/models/champions/';
+// Remodel staging preview (docs/remodel/08 §3): `?v2` (every staged champion) or `?v2=mage_frost,rogue_subtlety` —
+// or the same value in localStorage.remodelV2 — loads the Phase 3 champions from v2/ (tools/build-champion.mjs) in
+// place of the live files. Keys that have no staged file keep theirs (a missing v2 file falls back like any other).
+export const V2_STAGED = ['mage_frost', 'mage_fire', 'rogue_subtlety', 'rogue_assassination', 'warrior_protection', 'warrior_arms',
+  'berserker_fury', 'berserker_executioner', 'paladin_crusader', 'priest_discipline', 'priest_shadow', 'shaman_elemental',
+  'shaman_enhancement', 'hunter_beastmaster', 'hunter_sharpshooter', 'necromancer_summoner', 'necromancer_curser', 'druid_feral',
+  'druid_restoration'];
+export const V2_PREVIEW = (() => {
+  let v = null;
+  try { const q = new URLSearchParams(globalThis.location?.search || ''); v = q.has('v2') ? q.get('v2') : globalThis.localStorage?.getItem('remodelV2') ?? null; } catch (e) { v = null; }
+  if (v === null || v === '0') return [];
+  const want = v === '' || v === '1' || v === 'all' ? V2_STAGED : v.split(',').map(s => s.trim()).filter(s => V2_STAGED.includes(s));
+  for (const [k, f] of Object.entries(CHAMPION_MODELS)) if (want.includes(f.replace(/.glb$/, ''))) CHAMPION_MODELS[k] = 'v2/' + f;
+  if (want.length) console.info('remodel preview: v2 champions', want.join(', '));
+  return want;
+})();
 
 const loaded = {};   // key -> { scene, clips, remodel, A, fit } once loaded, null if failed
 const pending = {};
@@ -142,6 +162,9 @@ function targetOf(n, T) { for (const c of (T.bones.spine_05 ? (ALIAS[n] || [n]) 
 // analyse a champion body in its bind pose (frames are relative to the body: scale-free); S = the source skeleton
 export function analyse(body, S = SRC) {
   const T = restInfo(body);
+  const twist = !!(T.bones.grip_r || T.bones.grip_l || T.bones.shield_l); // an assembled champion (sockets in the skin)
+  // the knuckle line (index_01 → pinky_01, else ring_01) of one side, in body space; null without both joints
+  const knuckles = (R, side) => { const i = R.P['index_01_' + side], p = R.P['pinky_01_' + side] || R.P['ring_01_' + side]; return i && p ? i.clone().sub(p) : null; };
   const map = {}, rev = {};                       // source -> target, target -> source
   for (const n of Object.keys(S.bones)) { const t = targetOf(n, T); if (t && !rev[t]) { map[n] = t; rev[t] = n; } }
   // swing alignment of target bones onto source bone directions (parents first)
@@ -155,6 +178,20 @@ export function analyse(body, S = SRC) {
         const dt = T.P[lc(tc.name)].clone().sub(T.P[t]).normalize();
         const ds = S.P[lc(sc.name)].clone().sub(S.P[s]).normalize();
         q = new THREE.Quaternion().setFromUnitVectors(dt, ds);
+        // roll: turn the target about the source bone's axis until its knuckle line matches the source's; the hand
+        // takes the whole turn, the forearm half of it (pronation spreads along the forearm, not at the elbow)
+        // (the reference knuckle line is the UAL body's, carried into this source's bone direction; a turn over 120°
+        // means a mirrored finger chain in the rig, not a rolled hand: left alone)
+        const side = s.slice(-1), U = SRC || S, roll = twist && /^(lowerarm|hand)_[lr]$/.test(s) ? [knuckles(T, side), knuckles(U, side)] : null;
+        if (roll && roll[0] && roll[1]) {
+          const du = U === S || !U.bones[s] ? ds : (() => { const uc = childFor(U.bones[s], U.bones); return uc ? U.P[lc(uc.name)].clone().sub(U.P[s]).normalize() : ds; })();
+          const ref = roll[1].applyQuaternion(new THREE.Quaternion().setFromUnitVectors(du, ds));
+          const a = roll[0].applyQuaternion(q).projectOnPlane(ds), b = ref.projectOnPlane(ds);
+          if (a.lengthSq() > 1e-10 && b.lengthSq() > 1e-10) {
+            const full = Math.atan2(a.clone().cross(b).dot(ds), a.dot(b));
+            if (Math.abs(full) < 2.1) q = new THREE.Quaternion().setFromAxisAngle(ds, full * (s.startsWith('hand') ? 1 : 0.5)).multiply(q);
+          }
+        }
       }
     }
     align[t] = q;
