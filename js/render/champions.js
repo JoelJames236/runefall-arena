@@ -59,8 +59,8 @@ export const V2_STAGED = ['mage_frost', 'mage_fire', 'rogue_subtlety', 'rogue_as
 export const V2_PREVIEW = (() => {
   let v = null;
   try { const q = new URLSearchParams(globalThis.location?.search || ''); v = q.has('v2') ? q.get('v2') : globalThis.localStorage?.getItem('remodelV2') ?? null; } catch (e) { v = null; }
-  if (v === null || v === '0') return [];
-  const want = v === '' || v === '1' || v === 'all' ? V2_STAGED : v.split(',').map(s => s.trim()).filter(s => V2_STAGED.includes(s));
+  if (v === '0') return []; // live since 2026-11-28: the remodelled champions are the default, `?v2=0` shows the old ones
+  const want = v === null || v === '' || v === '1' || v === 'all' ? V2_STAGED : v.split(',').map(s => s.trim()).filter(s => V2_STAGED.includes(s));
   for (const [k, f] of Object.entries(CHAMPION_MODELS)) if (want.includes(f.replace(/.glb$/, ''))) CHAMPION_MODELS[k] = 'v2/' + f;
   if (want.length) console.info('remodel preview: v2 champions', want.join(', '));
   return want;
