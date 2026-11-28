@@ -118,7 +118,10 @@ function measureImpact(clip, sk, hand, win, metric = 'reach') {
 // The generated motions turn the whole body (a backhand spins the hips ~120°). In the game the champion keeps
 // facing where its player aims, so most of the hips' heading is taken out (the spine's twist stays): the heading
 // of the hips relative to the rest pose (straight ahead) is measured and `keep` of it is left in.
-function steadyHeading(clip, sk, keep = 0.25) {
+// rootScale: how much of the pelvis's travel is kept (0.6: an in-place one-shot's step is shortened with the turn it
+// came with, today's attack clips; 1: a clip that keeps its travel — a death, a knockdown — keeps all of it, else its
+// feet slide by the 40 % taken off)
+function steadyHeading(clip, sk, keep = 0.25, rootScale = 0.6) {
   const tr = clip.tracks.find(t => t.name === 'pelvis.quaternion'); if (!tr) return;
   const hips = sk.root.getObjectByName('pelvis'), parentQ = hips.parent.getWorldQuaternion(new THREE.Quaternion()), parentInv = parentQ.clone().invert();
   const q = new THREE.Quaternion(), wq = new THREE.Quaternion(), fwd = new THREE.Vector3(), corr = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
@@ -134,7 +137,29 @@ function steadyHeading(clip, sk, keep = 0.25) {
   }
   // root motion follows the same turn (a step to the side stays a step to the side)
   const pt = clip.tracks.find(t => t.name === 'pelvis.position');
-  if (pt) { const v = new THREE.Vector3(), p0 = new THREE.Vector3().fromArray(pt.values, 0); for (let i = 0; i < pt.times.length; i++) { v.fromArray(pt.values, i * 3); v.x = p0.x + (v.x - p0.x) * 0.6; v.z = p0.z + (v.z - p0.z) * 0.6; v.toArray(pt.values, i * 3); } }
+  if (pt && rootScale !== 1) { const v = new THREE.Vector3(), p0 = new THREE.Vector3().fromArray(pt.values, 0); for (let i = 0; i < pt.times.length; i++) { v.fromArray(pt.values, i * 3); v.x = p0.x + (v.x - p0.x) * rootScale; v.z = p0.z + (v.z - p0.z) * rootScale; v.toArray(pt.values, i * 3); } }
+}
+// world up in the pelvis's parent frame (unit) and that frame's scale (source units → metres), for the pelvis track
+function pelvisFrame(src) {
+  const i = src.bones ? src.bones.findIndex(b => /^mixamorig\d*[:_]?hips$/i.test(b.name) || b.name === 'pelvis') : -1; if (i < 0) return null;
+  const sk = src.frameSk || (src.frameSk = buildSkeleton(src.bones)), hips = sk.nodes[i];
+  const q = hips.parent.getWorldQuaternion(new THREE.Quaternion()), s = hips.parent.getWorldScale(new THREE.Vector3());
+  return { up: new THREE.Vector3(0, 1, 0).applyQuaternion(q.invert()), scale: (Math.abs(s.x) + Math.abs(s.y) + Math.abs(s.z)) / 3 || 1, rest: hips.position.clone() };
+}
+// A one-shot's pelvis ends where it started (05 §2.2), horizontally: the travel (last − first key, minus its vertical
+// part) is taken out in proportion to time. The height is closed too while the change is a standing clip's (< CLOSE_Y m:
+// sns_atk_2 ends 6.7 cm low and is closed as before; or inPlace 'xyz'): a clip that ends lying (~0.8 m), kneeling
+// (~0.4 m) or crouched keeps its drop (closing it stood the body back up at the end). inPlace 'xz' never closes the
+// height. Returns the height change kept (m).
+const CLOSE_Y = 0.15;
+function closePelvis(clip, src, mode) {
+  const pt = clip.tracks.find(t => t.name === 'pelvis.position'), F = pt && pelvisFrame(src); if (!pt || !F) { closeLoop(clip, /^pelvis\.position$/); return 0; }
+  const n = pt.times.length, v = pt.values, d = pt.times[n - 1] - pt.times[0]; if (n < 2 || !(d > 0)) return 0;
+  const err = new THREE.Vector3(v[(n - 1) * 3] - v[0], v[(n - 1) * 3 + 1] - v[1], v[(n - 1) * 3 + 2] - v[2]);
+  const dy = err.dot(F.up), keepY = mode !== 'xyz' && (mode === 'xz' || Math.abs(dy) * F.scale >= CLOSE_Y);
+  if (keepY) err.addScaledVector(F.up, -dy);
+  for (let i = 1; i < n; i++) { const f = (pt.times[i] - pt.times[0]) / d; v[i * 3] -= err.x * f; v[i * 3 + 1] -= err.y * f; v[i * 3 + 2] -= err.z * f; }
+  return keepY ? dy * F.scale : 0;
 }
 // Make a clip end the way it starts: the difference between its last and first key is taken out of every key in
 // proportion to its time (quaternions: the rotation from the last to the first key, slerped in). A loop then has no
@@ -231,7 +256,12 @@ function metaOf(id, e) {
     impact: markers.strike ?? markers.release ?? null, // s into the trimmed clip at which the blow lands / the spell leaves
     hand: e.hand || 'r', grip: e.grip ?? null, offL: !!e.offL, stride: e.stride ?? null, ikL: e.ikL ?? null,
     keepTurn: e.keepTurn ?? 0.25, measured: e.measured !== false, loaded: false, from: 0, to: null, source: null,
-    inPlace: e.inPlace ?? true, // the pelvis ends where it started (the sim moves the champion; loops: every track closes)
+    // the pelvis ends where it started, horizontally (the sim moves the champion; loops: every track closes); true:
+    // its height too while that is noise (< 5 cm), 'xz': never its height, 'xyz': always, false: the travel is kept
+    inPlace: e.inPlace ?? true,
+    rootScale: e.rootScale ?? null, // share of the pelvis travel kept with the hips' turn (default 0.6 in place, 1 with inPlace false)
+    ground: e.ground ?? null, // lying / kneeling clips: lift (m on a 1.95 m champion) or false; null = measured on the champion
+    dropY: 0, // the height change an in-place one-shot keeps (m, on the source skeleton): set at load
     bow: e.bow ?? null, // 'drawn': the clip holds an arrow drawn from its first frame (bw_idle); 'rest': never (bow.js)
     gun: e.gun ?? null, // 'aimed' (stock on the shoulder throughout) / 'shot' (from `shoulder` to `lower`) / 'hip' / 'rest' (gun.js; rf_* clips default to 'shot' with a release)
   };
@@ -241,15 +271,15 @@ function buildClip(id, c, src) {
   // markers carried in the set file (anim-extract map meta) are defaults; the manifest wins
   if (c.meta?.markers) { m.markers = { ...c.meta.markers, ...m.markers }; m.impact = m.markers.strike ?? m.markers.release ?? null; }
   const raw = toClip(c, src.nodes); raw.name = id;
-  steadyHeading(raw, src, m.keepTurn);
+  steadyHeading(raw, src, m.keepTurn, m.rootScale ?? (m.inPlace === false ? 1 : 0.6));
   let a = 0, b = raw.duration;
   if (m.trim) {
     a = Math.max(0, m.trim[0]); b = Math.min(raw.duration, m.trim[1]);
     if (!(b > a)) { console.warn('manifest: bad trim for', id, m.trim, '(clip is', raw.duration.toFixed(2), 's) — using the whole clip'); a = 0; b = raw.duration; }
   }
   const clip = a > 0 || b < raw.duration ? trim(raw, a, b) : raw.clone(); clip.name = id;
-  if (m.loop) closeLoop(clip); else if (m.inPlace) closeLoop(clip, /^pelvis\.position$/);
-  if (m.inPlace) recenter(clip, src);
+  if (m.loop) closeLoop(clip); else if (m.inPlace) m.dropY = closePelvis(clip, src, m.inPlace);
+  recenter(clip, src); // every clip starts over its champion's spot (one that keeps its travel too: it travels from there)
   Object.assign(m, { loaded: true, from: a, to: b, source: src.key });
   clip.userData = { ...m, clip: m.src, src: 'tripo' }; // src: 'tripo' like ANIM_CLIPS (clip: its name in the set file)
   MANIFEST_CLIPS[id] = clip; MANIFEST_RAW[id] = raw; CLIP_SRC[id] = src;
@@ -283,8 +313,53 @@ async function readManifest(url, data) {
         try { buildClip(id, c, src); } catch (err) { console.warn('manifest: clip', id, 'failed, using its fallback', err); }
       }
     }
+    try { chainClips(); } catch (err) { console.warn('manifest: chaining clips failed', err); }
+    for (const set of SETS) SET_ON[set] = setReady(set);
   } catch (err) { console.warn('animation manifest failed, using the old clips', err); }
   return MANIFEST;
+}
+// Clips that follow one another without a blend (knockdown → down_loop → getup): the follower's pelvis track is moved so
+// its first key is the leader's last (a lying loop authored elsewhere on the floor jumped 48 cm). Manifest `follows`:
+// id → the clip it follows; these defaults apply unless the table names the id (null there: no chaining).
+const FOLLOWS = { cm_down_loop: 'cm_knockdown', cm_getup: 'cm_down_loop', cm_stun_loop: 'cm_stun_start' };
+function chainClips() {
+  const F = { ...FOLLOWS, ...(MANIFEST.follows || {}) }, done = new Set();
+  const shift = id => {
+    if (done.has(id)) return; done.add(id);
+    const lead = F[id], a = MANIFEST_CLIPS[lead], b = MANIFEST_CLIPS[id]; if (!a || !b || CLIP_SRC[lead] !== CLIP_SRC[id]) return;
+    shift(lead); // a chain: the leader is placed first
+    const pa = a.tracks.find(t => t.name === 'pelvis.position'), pb = b.tracks.find(t => t.name === 'pelvis.position'); if (!pa || !pb) return;
+    const n = pa.times.length, d = [0, 1, 2].map(k => pa.values[(n - 1) * 3 + k] - pb.values[k]);
+    for (let i = 0; i < pb.values.length; i += 3) for (let k = 0; k < 3; k++) pb.values[i + k] += d[k];
+    // a one-shot that ends a chain (the getup) ends over the champion's spot, horizontally: the stance idle takes over
+    // there (the knockdown's fall backwards and a getup's roll need not cancel out)
+    const PF = !META[id].loop && pelvisFrame(CLIP_SRC[id]), m = pb.times.length, T = pb.times[m - 1] - pb.times[0];
+    if (PF && T > 0) {
+      const e = new THREE.Vector3(pb.values[(m - 1) * 3] - PF.rest.x, pb.values[(m - 1) * 3 + 1] - PF.rest.y, pb.values[(m - 1) * 3 + 2] - PF.rest.z);
+      e.addScaledVector(PF.up, -e.dot(PF.up));
+      for (let i = 1; i < m; i++) { const f = (pb.times[i] - pb.times[0]) / T; pb.values[i * 3] -= e.x * f; pb.values[i * 3 + 1] -= e.y * f; pb.values[i * 3 + 2] -= e.z * f; }
+    }
+    META[id].chained = lead;
+  };
+  for (const id of Object.keys(F)) if (F[id]) shift(id);
+}
+// The stance sets (05 §3); a clip id's set is its prefix ('th_atk_1' → 'th'). 'cm' is shared by every humanoid.
+export const SETS = ['sns', 'th', 'dw', 'dg', 'mc', 'wd', 'st', 'bw', 'rf'];
+const SET_ON = {};
+export const setOfClip = id => { const p = typeof id === 'string' ? id.slice(0, id.indexOf('_')) : ''; return p === 'cm' || SETS.includes(p) ? p : null; };
+// A set switches on as a whole (05 §3): once its idle and at least one of its basic attacks have loaded. Until then
+// every one of its clips (run arms, casts, abilities, victory) resolves through `fallback` to today's look.
+function setReady(set) {
+  const idle = MANIFEST.idle[set], atk = MANIFEST.attacks[set];
+  return !!(idle && MANIFEST_CLIPS[idle] && (!Array.isArray(atk) || !atk.length || anyLoaded(atk)));
+}
+export const setIsOn = set => !!SET_ON[set];
+// May a champion whose live set is `set` (null: none switched on) play manifest clip `id` now? cm clips: once loaded;
+// a set's clips: only on that set's champions, once the set is on. Other ids (pets, forms): once loaded.
+export function clipOn(id, set) {
+  if (!MANIFEST_CLIPS[id]) return false;
+  const s = setOfClip(id);
+  return !s || s === 'cm' || (s === set && !!SET_ON[s]);
 }
 
 // clip id → { layer, loop, markers, impact, speed, trim, hand, grip, offL, stride, ikL, keepTurn, measured, loaded,
@@ -311,42 +386,64 @@ const fallbackOf = id => {
 // The clip to play for `id`: the id itself once its manifest clip has loaded; else its fallback (followed through
 // other manifest ids, an array tries each in turn) down to a clip that isn't in the manifest — a UAL library or
 // attacks.json name, returned as it is (heroes.js knows it; pass has(name) to skip names it doesn't). null: nothing.
-export function resolveClip(id, has = null, seen = new Set()) {
+// on(id): whether a loaded manifest clip may play (heroes.js: clipOn for the champion's set); default: loaded.
+// An id that is neither a loaded clip nor a manifest id (no `clips` entry, no set prefix, no `fallback`) is a library
+// name and is returned when has(name) says the caller can play it.
+const isManifestId = id => id in MANIFEST.clips || !!setOfClip(id) || fallbackOf(id) != null;
+export function resolveClip(id, has = null, seen = new Set(), on = null) {
   if (!id || seen.has(id)) return null;
   seen.add(id);
-  if (MANIFEST_CLIPS[id]) return id;
-  if (!(id in MANIFEST.clips) && (!has || has(id))) return id;
-  for (const c of [].concat(fallbackOf(id) ?? [])) { const r = resolveClip(c, has, seen); if (r) return r; }
+  if (MANIFEST_CLIPS[id] && (!on || on(id))) return id;
+  if (!isManifestId(id) && (!has || has(id))) return id;
+  for (const c of [].concat(fallbackOf(id) ?? [])) { const r = resolveClip(c, has, seen, on); if (r) return r; }
   return null;
 }
 const anyLoaded = ids => ids.some(x => (Array.isArray(x) ? anyLoaded(x) : !!MANIFEST_CLIPS[x]));
-const resolveAll = (ids, has) => ids.map(x => (Array.isArray(x) ? resolveAll(x, has) : resolveClip(x, has))).filter(x => (Array.isArray(x) ? x.length : x));
+const resolveAll = (ids, has, on) => ids.map(x => (Array.isArray(x) ? resolveAll(x, has, on) : resolveClip(x, has, new Set(), on))).filter(x => (Array.isArray(x) ? x.length : x));
 // Basic-attack clips of a champion's set, resolved (a list, or [[right], [left]] for dual wield). null while the
-// champion has no set or none of the set's attack clips has loaded — heroes.js then keeps its own ACTIONS.attack
-// list (today's look stays exactly as it is until the first clip of the set ships). opts.always: resolve anyway.
+// champion has no set or its set isn't on (setReady) — heroes.js then keeps its own ACTIONS.attack list (today's look
+// stays exactly as it is until the set ships). opts.always: resolve anyway.
 export function attacksFor(cls, spec, opts = {}) {
   const set = setOf(cls, spec), ids = set && MANIFEST.attacks[set];
-  if (!Array.isArray(ids) || !ids.length || (!opts.always && !anyLoaded(ids))) return null;
-  const out = resolveAll(ids, opts.has);
+  if (!Array.isArray(ids) || !ids.length || (!opts.always && !(SET_ON[set] && anyLoaded(ids)))) return null;
+  const out = resolveAll(ids, opts.has, opts.on);
   return out.length ? out : null;
 }
-// Idle (stance) clip of a champion's set, resolved; null while it hasn't loaded (keep look.idle) unless opts.always.
+// Idle (stance) clip of a champion's set, resolved; null while the set isn't on (keep look.idle) unless opts.always.
 export function idleFor(cls, spec, opts = {}) {
   const set = setOf(cls, spec), id = set && MANIFEST.idle[set];
-  if (!id || (!opts.always && !MANIFEST_CLIPS[id])) return null;
-  return resolveClip(id, opts.has);
+  if (!id || (!opts.always && !(SET_ON[set] && MANIFEST_CLIPS[id]))) return null;
+  return resolveClip(id, opts.has, new Set(), opts.on);
 }
-// An ability's own clips (manifest `abilities`: ability id → clip id, or { cast: [start, loop] | [loop], release: id }),
-// resolved like resolveClip → { release, cast: [ids] }. null while the ability has no entry, or none of its clips has
-// loaded yet and it names no library clip directly (like attacksFor: today's ACTIONS clip keeps playing until then).
+// An ability's own clips, from the manifest's `abilities` table: "<set>:<ability>" first (one ability, a clip per
+// stance: rending_blow is sns_rend for the shield warrior, th_rend for the two-hander), then "<ability>". An entry is
+//   "clip"                                    one-shot at the press (instants) / at the cast's end (casts)
+//   { cast: [start, loop] | [loop], release } a cast: start → loop until it executes → release
+//   { charge: [start, loop, hit] }            a charge: start on the dash, loop while travelling, hit on dashEnd
+//   { leap: [start, air, land] }              a leap: the same along the arc, land on dashEnd
+//   { loop: id }                              held while the ability's state lasts (Steel Tempest's spin)
+// (keys combine: Bladestorm is { leap, loop }). Resolved like resolveClip with opts.has / opts.on → the same shape with
+// ids, plus `real`: the ids that are the ability's own loaded clips. null while the ability has no entry or none of
+// its clips is on (or a library name), so today's ACTIONS clip keeps playing until its clips ship. opts.set: the
+// champion's stance set; opts.always: resolve through the fallbacks anyway.
+export function abilityEntry(ab, set) {
+  const A = MANIFEST.abilities; if (!ab || !A) return null;
+  return (set && A[set + ':' + ab]) || A[ab] || null;
+}
 export function abilityClips(ab, opts = {}) {
-  const e = ab && MANIFEST.abilities[ab]; if (!e) return null;
-  const rel = typeof e === 'string' ? e : typeof e.release === 'string' ? e.release : null;
-  const cast = e && Array.isArray(e.cast) ? e.cast.filter(x => typeof x === 'string') : [];
-  const ids = rel ? [rel, ...cast] : cast;
-  if (!opts.always && !ids.some(x => MANIFEST_CLIPS[x] || !(x in MANIFEST.clips))) return null;
-  const out = { release: rel ? resolveClip(rel, opts.has) : null, cast: cast.map(x => resolveClip(x, opts.has)).filter(Boolean) };
-  return out.release || out.cast.length ? out : null;
+  const e = abilityEntry(ab, opts.set); if (!e) return null;
+  const str = x => typeof x === 'string';
+  const rel = str(e) ? e : str(e.release) ? e.release : null;
+  const list = k => (e && Array.isArray(e[k]) ? e[k].filter(str) : []);
+  const cast = list('cast'), charge = list('charge'), leap = list('leap'), loop = e && str(e.loop) ? e.loop : null;
+  const ids = [rel, ...cast, ...charge, ...leap, loop].filter(Boolean);
+  const on = id => (opts.on ? opts.on(id) : !!MANIFEST_CLIPS[id]);
+  const lib = id => !isManifestId(id) && !!opts.has && opts.has(id);
+  const real = ids.filter(x => on(x));
+  if (!opts.always && !real.length && !ids.some(lib)) return null;
+  const R = x => resolveClip(x, opts.has, new Set(), opts.on);
+  const out = { release: rel ? R(rel) : null, cast: cast.map(R).filter(Boolean), charge: charge.map(R), leap: leap.map(R), loop: loop ? R(loop) : null, real };
+  return out.release || out.cast.length || out.charge.some(Boolean) || out.leap.some(Boolean) || out.loop ? out : null;
 }
 // Production helper (05 §8.3): measure a loaded clip's strike on its source skeleton — the striking hand's peak
 // "speed × reach" (or speed alone: metric 'speed') — in raw and trimmed time, next to the manifest's value.

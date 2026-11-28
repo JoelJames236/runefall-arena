@@ -533,3 +533,65 @@ Generate two variants per clip and pick (docs/ATTACK_ANIMATIONS.md "What the pil
    the hidden humanoid → forms get their own state machine (`04-pets-summons-forms.md`).
 7. The preview's attack button plays melee clips with `RANGED_LEAD`; preview durations differ from the game's.
 8. Speed for locomotion from sim velocity (no spikes after teleports); strafe from the movement angle (no yaw hack).
+
+Status 2026-11-28 (Phase 4): 1 done (`die()`: the action and additive layers stop, `deadT` runs, `hit()` / `play()`
+ignore a corpse); 2 done (one counter per action kind; the VFX tip from the clip's hand); 3 done (a dash ability is
+animated once, by its `dash` event); 4 done (`dashEnd` → charge hit / leap land); 5 done (dead entries removed);
+6 was done by forms.js (Phase 5); 7 done (the class screen's attack uses the match's swing time and hitAt); 8 done for
+the spikes (a snap or a > 3 m forced move is not a speed) and the strafe (the yaw hack is off once the strafe clips
+ship). Speed still comes from the rendered displacement (a guest has no sim velocity), with the teleports taken out.
+
+---
+
+## 11. Runtime: animation states (Phase 4, 2026-11-28)
+
+Every state below **plays its clip once that clip has loaded** (manifest `clips` entry + set file), a set's clips only
+once the set is on (its idle + one attack loaded: `setIsOn`) and only on that set's champions; until then the state
+looks exactly as before. Code: heroes.js `update()` / `movePose` / `ccPose` / `locoTo` / `playClip` / `dashAnim` /
+`hit(strength, info)` / `die()`; world.js `animEvent`, `onDash`, `onHit`; attack-anims.js `abilityClips`, `clipOn`.
+
+| State | Clips | Trigger (sim → renderer) |
+|---|---|---|
+| Walk / run / sprint | `cm_walk` < 0.45, `cm_run`, `cm_sprint` > 1.12 (stride-matched) | speed / base speed (`st.speed`), m/s (`st.v`) |
+| Direction | `cm_strafe_l/r` 60–120°, `cm_run_back` ≥ 150°, linear blends 30–60° / 120–150°, one shared phase | `st.moveAng` (movement − facing); needs all three clips, until then today's reversed run + body yaw |
+| Stance arms | `<set>_run_up` (walk: the stance idle's upper body), `<set>_sprint_up` | moving, set on |
+| Turn | `cm_turn_l/r` (lower, idle upper) | standing, facing swings > 50° (`st.yaw`) |
+| Air | `cm_jump_start` → `cm_jump_air` → `cm_fall` (≥ 0.8 s) → `cm_land` / `cm_land_heavy` (> 2.5 m fall) | `st.air`, `st.vy`, `st.y` (rendered height) |
+| Hits | `cm_hit_front` / `cm_hit_back` (sim `back` flag), `cm_hit_heavy` (crit or ≥ 12 % max HP), `cm_hit_add` during actions | `dmg` event; zone / tempest ticks (`tick`) no body reaction |
+| Stun | `cm_stun_start` → `cm_stun_loop` | stun buff |
+| Knockdown | `cm_knockdown` → `cm_down_loop` → `cm_getup` (when the stun has its length left) | stun named Knocked Down / Quaked / Meteor Strike (the sim's names, as forms.js reads Frozen Trap; no sim change) |
+| Disorient | `cm_disorient_loop` (falls back to `cm_stun_loop`) | disorient buff (not the Freezing Trap) |
+| Root struggle | `cm_root_struggle` (lower) | root buff (not Glacial Nova's "Frozen") + a move key held (`wantMove`, renderer-only sim flag) |
+| Frozen | no clip: the animation's time stops (Freezing Trap); the legs only for the "Frozen" root | buff names |
+| Silence / interrupt | `cm_silence_add` (additive), `cm_interrupt` (upper) | `buff` silence; `interrupted` / `castfail` events |
+| Cast | the ability's `cast` [start, loop] else `<set>_pre_start` / `_pre_loop` → its `release` | `st.castAb`, the `ab` event |
+| Ability | `abilities["<set>:<ab>"]` or `abilities[<ab>]` (104 entries, 06's Clip column) | the `ab` event |
+| Dash | `cm_dash_fwd` / `cm_dash_back` at clip length / dash length (0.22–0.30 s) | `dash` event (once) |
+| Charge / leap | `*_charge_start` → `_loop` → `_hit`, `*_leap_start` → `_air` → `_land` | `dash` → `dashEnd` events |
+| Blink | `cm_blink_in` / `dg_ambush_in` (ability entries) | the `ab` event (same tick as the jump) |
+| Tempest | `abilities[steel_tempest / bladestorm].loop` (`sns_whirl`, `th_whirl`), no mesh spin | tempest buff |
+| Stealth | `<set>_stealth_idle` / `_stealth_walk` | stealth buff |
+| Death | `cm_death_front` / `_back` (blow from behind) / `_heavy` (crit), from its first frame | death; the last blow from `dmg` |
+| Round end | `<set>_victory` (winners), `cm_defeat` (the losing team's survivors) | `roundEnd` / `matchEnd` state |
+
+Full-body clips own the legs only while standing (their legs come in through the action's full copy), except
+dashes, charges, leaps, heavy hits and heavy landings. A CC with its own clip ends the playing action.
+
+**Grounding.** At construction a generated champion whose own idle puts its lowest foot vertex more than 0.10 m into
+the floor is lifted by the excess (every champion right today sinks its toes 2–9 cm and is left alone; the v2 orc
+warrior 0.16 → 0.10, Feral's humanoid 0.127 → 0.10; with `?v2=0` Arms 2.5 cm, Elemental 1.8 cm, Feral 2.9 cm). A
+loaded full / lower clip whose pelvis drops below 75 % of the idle's gets a lift curve measured on the champion's own
+skinned mesh every ~0.06 s (no body vertex under the floor, no foot deeper than in its idle; cached per model, the
+deaths / knockdown / getup / defeat / heavy landing measured in idle time after construction). Pilot candidates:
+sink 0.19–0.70 m before, ≤ 0.03 m after.
+
+**What each clip must carry in its manifest entry** (besides `file`, `src`, `trim`, `layer`, `loop`):
+- locomotion loops: `stride` (m per cycle of the trimmed clip on a 1.95 m champion), left foot down at phase 0;
+- deaths, `cm_knockdown`, `cm_getup`, `cm_defeat`, `cm_land_heavy`: `inPlace: false` if the fall's travel is to be
+  kept (the body then lies off its spot; `rootScale` defaults to 1); `ground` only to override the measured lift;
+- spins (`sns_whirl`, `th_whirl`, `th_spin_once`, `dw_*` spins): `keepTurn: 1` (else 75 % of the hips' heading — the
+  spin itself — is taken out);
+- actions: `strike` (melee) or `release` (spells, shots) — the timing contract; `hand` for left-hand clips; `grip`,
+  `offL`, `ikL` / `ikL_on` / `ikL_off`, `bow` / `gun` as before;
+- markers read today: `strike`, `release`, `ikL_on` / `ikL_off`, bow `nock` / `draw_start` / `release`, gun
+  `shoulder` / `lower`. Not read yet: `hit2`, `item_hide_*` / `item_show_*`, `foot_l/r`, `launch` / `land`, `loop_from`.

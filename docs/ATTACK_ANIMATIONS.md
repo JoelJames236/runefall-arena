@@ -109,7 +109,9 @@ Pilot: `sns` (Protection Paladin / Warrior) + the common `cm_run` and `cm_hit_fr
 | `setOf(cls, spec)` | stance set (`setOf('warrior','protection')`, `setOf('paladin:protection')`); no spec → the class's default spec |
 | `attacksFor(cls, spec, { has, always })` | the set's attack clips, resolved; `null` while none of them has loaded (keep today's list) |
 | `idleFor(cls, spec, { has, always })` | the set's idle clip; `null` while it hasn't loaded |
-| `resolveClip(id, has)` | `id` if loaded, else its fallback chain down to a UAL / `attacks.json` name; `has(name)` skips names heroes.js lacks |
+| `resolveClip(id, has, seen, on)` | `id` if loaded (and `on(id)`), else its fallback chain down to a UAL / `attacks.json` name; `has(name)` skips names heroes.js lacks |
+| `setIsOn(set)`, `clipOn(id, set)` | a set is on once its idle and one of its attacks have loaded; a set's clip plays only on that set's champions while it is on (cm clips: once loaded) |
+| `abilityEntry(ab, set)`, `abilityClips(ab, { set, has, on })` | the `abilities` entry (`"<set>:<ab>"` first, then `"<ab>"`) / its clips resolved: `{ release, cast, charge, leap, loop, real }` |
 | `measureStrike(id)` | hand-peak strike of a loaded clip in raw and trimmed time (05 §8.3), next to the manifest value |
 
 ### Phase 1 additions (2026-11-28)
@@ -170,12 +172,30 @@ While `files` says `false`, `attacksFor` / `idleFor` return `null` (the fallback
 matches them, or measure (`measureStrike(id)`, then frame by frame with `CLIPS['raw:<id>']`) and write them in.
 
 At load (`buildClip`), after the trim: a `loop` clip is **closed** (the difference between its last and first key is
-spread over the clip, so it has no pop), and `inPlace` (default `true`) does the same for `pelvis.position` of a
-one-shot: the AI motions carry root motion (the pilot run travelled 2 m in 2 s) and the sim moves the champion.
-An `inPlace` clip is then **re-centred**: the horizontal offset of its first key from the rest pose is taken out of
-every key (a run trimmed at 0.4 s had already travelled ~1.5 m: the body ran ahead of its champion); the bob stays.
+spread over the clip, so it has no pop), and `inPlace` (default `true`) does the same for the horizontal part of
+`pelvis.position` of a one-shot: the AI motions carry root motion (the pilot run travelled 2 m in 2 s) and the sim
+moves the champion. The height is closed too only while the change is a standing clip's (< 0.15 m: `sns_atk_2` ends
+6.7 cm low and is closed as before); a clip that ends lying, kneeling or crouched keeps its drop (closing it stood a
+death back up at the end: pelvis 0.84 m instead of 0.04 m). `inPlace: 'xz'` never closes the height, `'xyz'` always,
+`false` keeps the travel (deaths, knockdown, getup: then `rootScale` defaults to 1 — `steadyHeading`'s 0.6 shortened
+the travel and slid the feet 21–34 cm off their plant). Every clip is then **re-centred**: the horizontal offset of
+its first key from the rest pose is taken out of every key (a run trimmed at 0.4 s had already travelled ~1.5 m: the
+body ran ahead of its champion); the bob stays. Clips that follow one another without a blend (`follows`, defaults
+`cm_down_loop` ← `cm_knockdown`, `cm_getup` ← `cm_down_loop`, `cm_stun_loop` ← `cm_stun_start`) are moved so each
+starts where its leader ends (knockdown → down loop jumped 0.52 m); the last one-shot of a chain (the getup) ends over
+the champion's spot.
 A manifest run (`stride` set) plays at ground speed / (stride × height / 1.95), at most `RUN_RATE_MAX` (1.7,
 heroes.js); `world.js` passes the speed in m/s as `st.v`.
+
+### Phase 4: animation states (2026-11-28)
+
+Every state of 05 §4–§6 is wired and plays its clip the moment its manifest entry and set file load; until then it
+looks as before (A/B below). The state → clip map, the manifest tables and what each clip must carry are in
+`docs/remodel/05-animations.md` §11. Code: heroes.js `update()` (pose choice, weights), `movePose`, `ccPose`,
+`locoTo` (the locomotion layer), `playClip` / `dashAnim` / `dashEnd` / `die` / `hit(strength, info)`, the grounding
+(`groundFeet`, `groundCurve`); world.js `animEvent` (dmg direction and size, dashEnd, interrupts, silence), `onDash`,
+`onHit`; attack-anims.js `closePelvis`, `chainClips`, `setIsOn` / `clipOn`, `abilityClips`.
+`reloadManifest(url, data)` (heroes.js) re-reads a manifest (a test manifest object, the viewer) and registers its clips.
 
 ### What the pilot taught (Tripo AI motions, 2026-11-28)
 

@@ -39,7 +39,7 @@ import { SHADOW_LAYER } from './champions.js';
 const makeChar = (cls, spec) => heroesReady() ? new HeroCharacter(cls, spec) : new ProcCharacter(cls);
 // undead summons (ghoul, abomination) are rigged champions with a minion look; null until assets load
 const makeHumanoidMinion = kind => { if (!heroesReady()) return null; try { const c = new HeroCharacter(kind); let prev = false; return { root: c.root, char: c, update: (dt, m) => { if (m.atk && !prev) c.play('attack', 0.6); prev = m.atk; c.update(dt, { speed: m.moving ? (kind === 'gorilla' ? 1.0 : 0.7) : 0 }); } }; } catch (e) { console.warn('minion model', e); return null; } };
-import { PILLARS, BRIDGE, archY, floorAt, hasBuff, angleDiff, currentMap, pointBlocked } from '../sim/sim.js';
+import { PILLARS, BRIDGE, archY, floorAt, hasBuff, angleDiff, currentMap, pointBlocked, meleeHitT } from '../sim/sim.js';
 // height for ground rings: on a sloped ramp lift them so the flat ring isn't half buried
 const PREVIEW_Z = 10; // class-screen model stands here (the arena centre is under the bridge)
 // default light and air; an arena overrides any of these with arena.env (see World.applyEnv)
@@ -72,6 +72,9 @@ const AB_ANIM = {
   crimson_strike: 'slash', reaping_strike: 'finisher', sanguine_pulse: 'slam', sanguine_covenant: 'raise',
 };
 export { AB_ANIM };
+// abilities whose sim effect is a dash (dashDir): their length in s (classes.js) — the dash clip plays at clip / length,
+// once, from the sim's dash event (05 §6, §10.3: the ab event no longer plays it a second time)
+const DASH_DUR = { gale_dash: 0.25, blazing_step: 0.22, wild_charge: 0.3, disengage: 0.3 };
 
 export class World {
   constructor(canvas) {
@@ -127,7 +130,7 @@ export class World {
     installFxDebug(this.fx, this);
     // the sim's events reach VFX through world.vfx.onEvent (main.js): FX listens there too
     const vfxEvent = this.vfx.onEvent.bind(this.vfx);
-    this.vfx.onEvent = (ev, ctx) => { vfxEvent(ev, ctx); this.fxEvent(ev, ctx); };
+    this.vfx.onEvent = (ev, ctx) => { vfxEvent(ev, ctx); this.fxEvent(ev, ctx); this.animEvent(ev, ctx); };
 
     this.chars = [null, null];
     this.charState = [{}, {}];
@@ -300,7 +303,9 @@ export class World {
 
   previewAttack() {
     const c = this.preview.char; if (!c) return;
-    c.play('attack', 0.5);
+    // as in a match (05 §10.7): a melee swing lands at the sim's hitAt, with the swing time onAuto gives it
+    const A = kit(c.cls, c.spec).auto;
+    c.play('attack', this.autoDur(c), A && !A.ranged ? meleeHitT(A) : undefined);
     const col = new THREE.Color(kit(c.cls, c.spec).auto.color).getHex();
     const p = c.focusWorld();
     this.vfx.burst(p.x, p.y, p.z, [col, 0xffffff], 24, 3, 0.5, 0.35);
@@ -352,13 +357,18 @@ export class World {
       // smooth remote positions slightly to hide network jitter
       const smooth = i === myId ? 1 : 1 - Math.exp(-dt * 20);
       const rp = ch.root.position;
-      if (Math.hypot(f.x - rp.x, f.z - rp.z) > 6) { rp.set(f.x, f.y, f.z); }
+      const snap = Math.hypot(f.x - rp.x, f.z - rp.z) > 6;
+      if (snap) { rp.set(f.x, f.y, f.z); }
       else { rp.x += (f.x - rp.x) * smooth; rp.y += (f.y - rp.y) * smooth; rp.z += (f.z - rp.z) * smooth; }
-      // speed estimation
+      // speed estimation (05 §10.8): a teleport (a snap, or a forced move of more than 3 m in a frame) is not a speed
       const dx = rp.x - (cs.px ?? rp.x), dz = rp.z - (cs.pz ?? rp.z);
-      const v = dt > 0 ? Math.hypot(dx, dz) / dt : 0;
+      const jump = snap || (f.forceSeq !== cs.fseq && Math.hypot(dx, dz) > 3); cs.fseq = f.forceSeq;
+      const v = dt > 0 && !jump ? Math.hypot(dx, dz) / dt : cs.speed;
       cs.speed += (v - cs.speed) * (1 - Math.exp(-dt * 12));
-      cs.px = rp.x; cs.pz = rp.z;
+      // vertical speed (take-off / landing animation)
+      const vy = dt > 0 && !jump && cs.py !== undefined ? (rp.y - cs.py) / dt : 0;
+      cs.vy = (cs.vy || 0) + (vy - (cs.vy || 0)) * (1 - Math.exp(-dt * 20));
+      cs.px = rp.x; cs.pz = rp.z; cs.py = rp.y;
       const baseSpeed = kitOf(f).speed;
       // facing: face the target briefly when casting or after using an ability
       let yaw = f.yaw;
@@ -369,16 +379,19 @@ export class World {
       cs.yaw += angleDiff(cs.yaw, yaw) * (1 - Math.exp(-dt * (i === myId ? 28 : 16))); // your own champion turns with the mouse almost at once
       ch.root.rotation.y = cs.yaw;
       // movement direction relative to facing (for backpedal/strafe animation)
-      let back = false, strafe = 0;
+      let back = false, strafe = 0, moveAng = 0;
       if (v > 0.5) {
         const mv = Math.atan2(dx, dz), d = angleDiff(cs.yaw, mv);
         back = Math.abs(d) > 2.0;
         strafe = Math.abs(d) > 0.6 && Math.abs(d) < 2.5 ? Math.sign(d) : 0;
+        moveAng = d; // + = to the champion's left (the 8-direction blend)
       }
-      const won = (view.state === 'roundEnd' || view.state === 'matchEnd') && f.alive && view.lastWinner === f.team;
+      const over = view.state === 'roundEnd' || view.state === 'matchEnd';
+      const won = over && f.alive && view.lastWinner === f.team, lost = over && f.alive && view.lastWinner >= 0 && view.lastWinner !== f.team;
       ch.update(dt, {
-        speed: f.alive ? cs.speed / baseSpeed : 0, v: f.alive ? cs.speed : 0, back, strafe, air: f.y - floorAt(f.x, f.z, f.y) > 0.1, casting: !!f.cast, form: f.form, tree: hasBuff(f, 'treeform'), castProgress: f.cast ? f.cast.t / f.cast.dur : 0,
-        stunned: hasBuff(f, 'stun'), disoriented: hasBuff(f, 'disorient'), dead: !f.alive, victory: won, tempest: hasBuff(f, 'tempest'),
+        speed: f.alive ? cs.speed / baseSpeed : 0, v: f.alive ? cs.speed : 0, back, strafe, moveAng, yaw: cs.yaw, y: rp.y, vy: cs.vy, wantMove: !!f.wantMove,
+        air: f.y - floorAt(f.x, f.z, f.y) > 0.1, casting: !!f.cast, form: f.form, tree: hasBuff(f, 'treeform'), castProgress: f.cast ? f.cast.t / f.cast.dur : 0,
+        stunned: hasBuff(f, 'stun'), disoriented: hasBuff(f, 'disorient'), dead: !f.alive, victory: won, defeat: lost, tempest: hasBuff(f, 'tempest'),
         buffs: f.buffs, vfx: this.vfx, // druid forms (forms.js): Freezing Trap holds the pose; vfx: the swap's cover burst
         castAb: f.cast ? kitOf(f).abilities[f.cast.idx]?.id ?? null : null, // the manifest's cast clip for the ability being cast
       });
@@ -473,27 +486,56 @@ export class World {
 
   onAbilityAnim(id, ab) {
     const ch = this.chars[id]; if (!ch) return;
+    ch.lastAb = { ab, t: ch.time }; // the dash / charge that follows in the same tick belongs to this ability
     const kind = AB_ANIM[ab];
-    if (kind || ch.hasAbilityClip?.(ab)) ch.play(kind, kind === 'raise' ? 0.7 : kind === 'slam' ? 0.6 : 0.42, undefined, ab); // ab: the manifest's clip for it wins
+    // a dash ability is animated once, by its dash event (onDash; it played twice: 05 §10.3)
+    if (DASH_DUR[ab] === undefined && (kind || ch.hasAbilityClip?.(ab))) ch.play(kind, kind === 'raise' ? 0.7 : kind === 'slam' ? 0.6 : 0.42, undefined, ab); // ab: the manifest's clip for it wins
     if (this.charState[id]) this.charState[id].faceT = 0.5;
   }
+  // the swing time a basic attack is fitted into (onAuto; the class screen's attack button uses the same)
+  autoDur(ch) { return ch.lookKey === 'berserker:executioner' || ch.lookKey === 'paladin' || ch.lookKey === 'warrior:arms' ? 0.85 : { rogue: 0.36, warrior: 0.55, berserker: 0.5, paladin: 0.5, mage: 0.42, priest: 0.42, shaman: 0.45 }[ch.cls] || 0.45; }
   // hit: s until the blow of a melee swing lands in the sim — the swing animation is timed to connect then
   onAuto(id, hit) {
     const ch = this.chars[id]; if (!ch) return;
-    ch.play('attack', ch.lookKey === 'berserker:executioner' || ch.lookKey === 'paladin' || ch.lookKey === 'warrior:arms' ? 0.85 : { rogue: 0.36, warrior: 0.55, berserker: 0.5, paladin: 0.5, mage: 0.42, priest: 0.42, shaman: 0.45 }[ch.cls] || 0.45, hit > 0 ? hit : undefined);
+    ch.play('attack', this.autoDur(ch), hit > 0 ? hit : undefined);
     // basic attacks are aimed: the body keeps facing where its player aims (no snap towards the selected target)
   }
-  onHitFlinch(id, crit) { const ch = this.chars[id]; if (ch && (!ch.act || crit)) ch.hit(crit ? 2 : 1); }
   // A blow connected: the victim flinches and flashes; a weapon blow briefly freezes the attacker's swing on
-  // the moment of contact (hit-stop), which is what makes a melee hit read as heavy.
+  // the moment of contact (hit-stop), which is what makes a melee hit read as heavy. The reaction's direction and size
+  // come from the sim's dmg event (animEvent, just before this call): front / back / heavy, none for a zone tick.
   onHit(id, src, o = {}) {
     const ch = this.chars[id]; if (!ch) return;
-    if (!ch.act || o.crit) ch.hit(o.crit ? 2 : 1);
+    const info = ch.pendingHit && ch.pendingHit.src === src ? ch.pendingHit : null; ch.pendingHit = null;
+    if (!ch.act || o.crit || ch.hitAddOn?.()) ch.hit(o.crit ? 2 : 1, info);
     if (ch.flash) ch.flash(o.crit || o.big ? 1 : 0.55);
     const at = this.chars[src];
     if (o.melee && !o.pet && at && at !== ch && at.hitStop) at.hitStop(o.crit || o.big ? 0.085 : 0.05);
   }
-  onDash(id, fx) { const ch = this.chars[id]; if (ch && fx === 'grave_chains') { ch.hit(1.5); return; } if (ch) ch.play(fx === 'bull_rush' || fx === 'skull_leap' ? 'charge' : 'dash', fx === 'bull_rush' || fx === 'skull_leap' ? 0.7 : 0.35); }
+  // a dash / charge / leap started: the ability's own clips (Character.dashAnim), else today's Roll / Shield_Dash
+  onDash(id, fx) {
+    const ch = this.chars[id]; if (!ch) return;
+    if (fx === 'grave_chains') { ch.hit(1.5); return; }
+    const ab = ch.lastAb && ch.time - ch.lastAb.t < 0.25 ? ch.lastAb.ab : fx;
+    if (ch.dashAnim?.(ab, DASH_DUR[ab])) return;
+    ch.play(fx === 'bull_rush' || fx === 'skull_leap' ? 'charge' : 'dash', fx === 'bull_rush' || fx === 'skull_leap' ? 0.7 : 0.35);
+  }
+  // sim events that drive the champions' animation states beyond main.js's calls (05 §6): the blow's direction and
+  // size (dmg: for the onHit that follows, and the death's direction), a charge's or leap's end, a cast interrupted or
+  // fizzled, a silence
+  animEvent(ev, ctx) {
+    const ch = this.chars && this.chars[ev.id]; if (!ch || !ch.blow) return;
+    switch (ev.e) {
+      case 'dmg': {
+        if (ev.dot || !(ev.amt > 0)) return;
+        const f = ctx.fighters && ctx.fighters[ev.id];
+        const info = { src: ev.src, back: !!ev.back, crit: !!ev.crit, heavy: !!ev.crit || !!(f && f.maxHp > 0 && ev.amt >= f.maxHp * 0.12), tick: !!ev.tick };
+        ch.pendingHit = info; if (!info.tick) ch.blow(info); // heavy: a crit or a blow of 12 % of max HP or more (05 §4.2)
+        return; }
+      case 'dashEnd': ch.dashEnd(); return;
+      case 'interrupted': case 'castfail': ch.interrupted(); return;
+      case 'buff': if (ev.type === 'silence') ch.silenced(); return;
+    }
+  }
 
   updateGameCamera(dt, me, input) {
     if (!me) return;

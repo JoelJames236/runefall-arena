@@ -388,6 +388,7 @@ export function moveFighter(f, inp, dt, others, canAct = true) {
   if (!stunned && inp.yaw !== undefined) f.yaw = inp.yaw;
   let mx = inp.mx || 0, mz = inp.mz || 0;
   const len = Math.hypot(mx, mz);
+  f.wantMove = len > 0; // for the renderer only (a rooted champion pushing against the root)
   if (len > 1) { mx /= len; mz /= len; }
   let speed = kitOf(f).speed * speedMult(f);
   if (hasBuff(f, 'tempest')) speed *= 0.8;
@@ -1070,7 +1071,7 @@ export class Sim {
       if (dis) { this.removeBuff(tgt, 'disorient'); }
       if (hasBuff(tgt, 'stealth')) this.removeBuff(tgt, 'stealth');
     }
-    this.event({ e: 'dmg', id: tgt.id, src: src.id, amt, abs: absorbed, school: o.school || 'phys', ab: o.ab, big: !!o.big, dot: !!o.dot, crit, back, melee: !!o.melee, pet: !!o.pet });
+    this.event({ e: 'dmg', id: tgt.id, src: src.id, amt, abs: absorbed, school: o.school || 'phys', ab: o.ab, big: !!o.big, dot: !!o.dot, crit, back, melee: !!o.melee, pet: !!o.pet, tick: !!o.tick });
     if (tgt.hp <= 0) { tgt.hp = 0; tgt.killer = src.id; }
     return amt;
   }
@@ -1520,7 +1521,7 @@ export class Sim {
         cds: f.cds.map(r), ch: f.ch, gcd: r(f.gcd), cast: f.cast ? { idx: f.cast.idx, t: r(f.cast.t), dur: f.cast.dur, tid: f.cast.tid } : null,
         buffs: f.buffs.map(b => ({ type: b.type, t: r(b.t), dur: r(b.dur), value: r(b.value), name: b.name, icon: b.icon, src: b.src, fx: b.fx })),
         cp: f.cp, alive: f.alive, forceSeq: f.forceSeq, forceYaw: f.forceYaw, locked: f.locked, target: f.target, friend: f.friend,
-        autoOn: f.atkHold || f.atkReq > 0, autoT: r(f.autoT), moving: f.moving, sprinting: f.sprinting, stamina: Math.round(f.stamina),
+        autoOn: f.atkHold || f.atkReq > 0, autoT: r(f.autoT), moving: f.moving, sprinting: f.sprinting, stamina: Math.round(f.stamina), wantMove: !!f.wantMove,
         stats: lite ? undefined : f.stats,
       })),
       p: this.projectiles.map(p => ({ id: p.id, kind: p.kind, x: r(p.x), y: r(p.y), z: r(p.z), owner: p.owner })),
