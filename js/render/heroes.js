@@ -495,7 +495,7 @@ function poseAngles(p, J, out) {
   return out;
 }
 const _hq = new THREE.Quaternion(), _hr = new THREE.Quaternion(), _ha = [0, 0, 0];
-const _sq = new THREE.Quaternion(), _sx = new THREE.Vector3(), _sy = new THREE.Vector3(), _sz = new THREE.Vector3(), _su = new THREE.Vector3(), _Z = new THREE.Vector3(0, 0, 1);
+const _sq = new THREE.Quaternion(), _sx = new THREE.Vector3(), _sy = new THREE.Vector3(), _sz = new THREE.Vector3(), _su = new THREE.Vector3(), _Z = new THREE.Vector3(0, 0, 1), _Yax = new THREE.Vector3(0, 1, 0);
 // two-hand IK scratch (no allocation per frame)
 const _iA = new THREE.Vector3(), _iB = new THREE.Vector3(), _iC = new THREE.Vector3(), _iT = new THREE.Vector3(), _iD = new THREE.Vector3(), _iP = new THREE.Vector3();
 const _iE = new THREE.Vector3(), _iW = new THREE.Vector3(), _iV = new THREE.Vector3(), _iV2 = new THREE.Vector3(), _iS = new THREE.Vector3(), _iS2 = new THREE.Vector3();
@@ -864,7 +864,7 @@ export class Character {
     // weapon sockets (grip_r / grip_l with a merged weapon): turned over in the fist for clips whose manifest grip is
     // 'rev' (the blade leaves the fist on the little-finger side), blended, so the motions' hand roll fits the blade
     this.baseGrip = clipMeta(this.idle)?.grip || 'fist';
-    this.gripTurn = ['grip_r', 'grip_l'].map(s => this.nodesLc[s]).filter(n => n && Object.entries(merged).some(([w, it]) => !SHIELDS.has(w) && lc(it.socket || socketOf(w)) === lc(n.name)))
+    this.gripTurn = ['grip_r', 'grip_l'].map(s => this.nodesLc[s]).filter(n => n && Object.entries(merged).some(([w, it]) => !SHIELDS.has(w) && !/tome|book|relic|orb|idol/i.test(it.name || w) && lc(it.socket || socketOf(w)) === lc(n.name)))
       .map(n => ({ node: n, rest: n.quaternion.clone(), k: this.baseGrip === 'rev' ? 1 : 0 }));
     this.hands = []; this.handWant = want; // want: each hand's item pose (the two-hand IK returns to it)
     for (const s of ['r', 'l']) {
@@ -1051,15 +1051,26 @@ export class Character {
   // up or down (no "up" left in the shield's plane).
   // the grip a merged weapon needs now: the playing attack's manifest grip once it is mostly in, else the locomotion
   // clip's, else the idle's (library clips carry none)
+  // a clip's manifest grip: 'fist' | 'rev' (turned over: the blade leaves the fist on the little-finger side) | 'flip'
+  // (turned about the haft: only the edge turns round), or per champion { default, 'warrior': 'fist', 'paladin:protection': 'rev' }
   gripMode() {
-    const g = n => (n ? clipMeta(n.split('|')[0])?.grip ?? null : null), c = this.cur;
-    return (c && c.w > 0.5 && g(c.name)) || g(this.loco.name) || this.baseGrip;
+    const pick = v => (v && typeof v === 'object' ? v[this.cls + ':' + this.spec] ?? v[this.cls] ?? v.default ?? null : v);
+    const g = n => (n ? pick(clipMeta(n.split('|')[0])?.grip ?? null) : null), c = this.cur;
+    return (c && c.w > 0.5 && g(c.name)) || g(this.loco.name) || pick(this.baseGrip);
   }
+  // the grip modes as turns of the socket joint: 'rev' π about the palm axis (Z), 'pinch' −π/2 about it (a wand along
+  // the index finger: the Tripo wands are fitted like a hammer handle, 81–89° off — Phase 4 QA), 'flip' π about the haft
+  // (Y: only the edge turns round); blended over 0.12 s
   turnGrips(dt) {
-    const want = this.gripMode() === 'rev' ? 1 : 0, step = Math.max(dt, 0) / 0.12;
+    const mode = this.gripMode(), tz = mode === 'rev' ? Math.PI : mode === 'pinch' ? -Math.PI / 2 : 0, ty = mode === 'flip' ? Math.PI : 0;
+    const step = (Math.max(dt, 0) / 0.12) * Math.PI;
     for (const G of this.gripTurn) {
-      G.k += Math.max(-step, Math.min(step, want - G.k));
-      G.node.quaternion.copy(G.rest); if (G.k > 0) G.node.quaternion.multiply(_hr.setFromAxisAngle(_Z, Math.PI * G.k));
+      if (G.az === undefined) { G.az = (G.k || 0) * Math.PI; G.ay = 0; }
+      G.az += Math.max(-step, Math.min(step, tz - G.az)); G.ay += Math.max(-step, Math.min(step, ty - G.ay));
+      G.k = G.az / Math.PI; // (rev share, read elsewhere)
+      G.node.quaternion.copy(G.rest);
+      if (G.az) G.node.quaternion.multiply(_hr.setFromAxisAngle(_Z, G.az));
+      if (G.ay) G.node.quaternion.multiply(_hr.setFromAxisAngle(_Yax, G.ay));
     }
   }
   uprightShield() {

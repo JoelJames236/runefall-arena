@@ -1,7 +1,8 @@
 # Runefall Arena — complete remodel blueprint
 
-Status (2026-11-28): **Phase 0 (pilot), Phase 1 (systems), Phase 2 (items) and Phase 3 (champions, staged behind
-`?v2`) done** — see `08` §3 for the gates and what shipped; Phase 4 (animations) is next. Written as a blueprint on 2026-11-27; it describes, precisely,
+Status (2026-11-28): **Phase 0 (pilot), Phase 1 (systems), Phase 2 (items) and Phase 3 (champions, live) done,
+Phase 4 (animations) first pass done** (128 clips in 10 sets, every state wired) — see `08` §3 for the gates, what
+shipped and what is open. Written as a blueprint on 2026-11-27; it describes, precisely,
 every model, item, animation and effect needed to remodel all champions, pets, forms, spells and attacks, with
 World of Warcraft as the role model for look and structure (never its names, designs or content) and performance
 as a hard requirement.

@@ -85,6 +85,40 @@ function buildSkeleton(bones) {
   root.updateMatrixWorld(true);
   return { root, nodes };
 }
+// A take mirrored across the body's sagittal plane (manifest `mirror: true`): Tripo's AI swaps the arms in about half
+// the one-handed takes (the left arm swings the weapon). Every bone takes its partner's world-space rotation change from
+// the rest pose, reflected (q → (−v + 2(v·n)n, w), n = the skeleton's left axis); the hips' travel is reflected too.
+// Works on the master's symmetric T-pose whatever the bone axes (Phase 4 picker, scratchpad p4-audition-w.js mirrorClip).
+function mirrorData(B, c) {
+  const nodes = B.map(b => { const o = new THREE.Object3D(); o.position.fromArray(b.t); o.quaternion.fromArray(b.r); o.scale.fromArray(b.s); return o; });
+  const root = new THREE.Group(); B.forEach((b, i) => (b.parent >= 0 ? nodes[b.parent] : root).add(nodes[i])); root.updateMatrixWorld(true);
+  const side = (n, a, b) => n.includes(a) ? n.replace(a, b) : null;
+  const partner = B.map((b, i) => { const s = side(b.name, 'Left', 'Right') || side(b.name, 'Right', 'Left') || side(b.name, '_l', '_r') || side(b.name, '_r', '_l') || b.name; const j = B.findIndex(x => x.name === s); return j < 0 ? i : j; });
+  const restW = nodes.map(o => o.getWorldQuaternion(new THREE.Quaternion())), restInv = restW.map(q => q.clone().invert());
+  const find = re => B.findIndex(b => re.test(b.name));
+  const iL = find(/LeftUpLeg$|^thigh_l$/i), iR = find(/RightUpLeg$|^thigh_r$/i), iH = find(/Hips$|^pelvis$/i);
+  if (iL < 0 || iR < 0 || iH < 0) { console.warn('mirror: no hips / thighs in the skeleton'); return c; }
+  const n = nodes[iL].getWorldPosition(new THREE.Vector3()).sub(nodes[iR].getWorldPosition(new THREE.Vector3())).normalize();
+  const hipRestW = nodes[iH].getWorldPosition(new THREE.Vector3()), hipParInv = nodes[iH].parent.matrixWorld.clone().invert();
+  const rot = {}, tra = {}; for (const t of c.tracks) { if (t.path === 'rotation') rot[t.node] = t; else if (t.path === 'translation') tra[t.node] = t; }
+  const times = (rot[iH] || c.tracks.find(t => t.times.length > 2) || c.tracks[0]).times;
+  const I = {};
+  for (const [k, t] of Object.entries(rot)) I['r' + k] = new THREE.QuaternionKeyframeTrack('x.quaternion', t.times, t.values).createInterpolant();
+  for (const [k, t] of Object.entries(tra)) I['t' + k] = new THREE.VectorKeyframeTrack('x.position', t.times, t.values).createInterpolant();
+  const mq = q => { const v = new THREE.Vector3(q.x, q.y, q.z), d = v.dot(n); v.multiplyScalar(-1).addScaledVector(n, 2 * d); return new THREE.Quaternion(v.x, v.y, v.z, q.w); };
+  const out = {}, hip = [];
+  for (const t of times) {
+    B.forEach((b, i) => { nodes[i].quaternion.fromArray(I['r' + i] ? I['r' + i].evaluate(t) : b.r); nodes[i].position.fromArray(I['t' + i] ? I['t' + i].evaluate(t) : b.t); });
+    root.updateMatrixWorld(true);
+    const Wt = nodes.map(o => o.getWorldQuaternion(new THREE.Quaternion()));
+    const Wm = B.map((b, j) => mq(Wt[partner[j]].clone().multiply(restInv[partner[j]])).multiply(restW[j]));
+    B.forEach((b, j) => { if (!(rot[partner[j]] || rot[j])) return; const pW = b.parent >= 0 ? Wm[b.parent] : new THREE.Quaternion(); const l = pW.clone().invert().multiply(Wm[j]).normalize(); (out[j] ||= []).push(l.x, l.y, l.z, l.w); });
+    if (tra[iH]) { const p = nodes[iH].getWorldPosition(new THREE.Vector3()).sub(hipRestW); p.addScaledVector(n, -2 * p.dot(n)).add(hipRestW).applyMatrix4(hipParInv); hip.push(p.x, p.y, p.z); }
+  }
+  const tracks = Object.entries(out).map(([j, v]) => ({ node: +j, path: 'rotation', times: [...times], values: v }));
+  if (hip.length) tracks.unshift({ node: iH, path: 'translation', times: [...times], values: hip });
+  return { ...c, tracks };
+}
 function toClip(c, nodes) {
   const tracks = [];
   for (const t of c.tracks) {
@@ -263,6 +297,7 @@ function metaOf(id, e) {
     ground: e.ground ?? null, // lying / kneeling clips: lift (m on a 1.95 m champion) or false; null = measured on the champion
     dropY: 0, // the height change an in-place one-shot keeps (m, on the source skeleton): set at load
     bow: e.bow ?? null, // 'drawn': the clip holds an arrow drawn from its first frame (bw_idle); 'rest': never (bow.js)
+    mirror: !!e.mirror, // the take is played mirrored left ↔ right (mirrorData: the AI swapped the arms)
     gun: e.gun ?? null, // 'aimed' (stock on the shoulder throughout) / 'shot' (from `shoulder` to `lower`) / 'hip' / 'rest' (gun.js; rf_* clips default to 'shot' with a release)
   };
 }
@@ -270,7 +305,7 @@ function buildClip(id, c, src) {
   const m = META[id];
   // markers carried in the set file (anim-extract map meta) are defaults; the manifest wins
   if (c.meta?.markers) { m.markers = { ...c.meta.markers, ...m.markers }; m.impact = m.markers.strike ?? m.markers.release ?? null; }
-  const raw = toClip(c, src.nodes); raw.name = id;
+  const raw = toClip(m.mirror && src.bones ? mirrorData(src.bones, c) : c, src.nodes); raw.name = id;
   steadyHeading(raw, src, m.keepTurn, m.rootScale ?? (m.inPlace === false ? 1 : 0.6));
   let a = 0, b = raw.duration;
   if (m.trim) {
@@ -406,7 +441,11 @@ const resolveAll = (ids, has, on) => ids.map(x => (Array.isArray(x) ? resolveAll
 export function attacksFor(cls, spec, opts = {}) {
   const set = setOf(cls, spec), ids = set && MANIFEST.attacks[set];
   if (!Array.isArray(ids) || !ids.length || (!opts.always && !(SET_ON[set] && anyLoaded(ids)))) return null;
-  const out = resolveAll(ids, opts.has, opts.on);
+  // a set that is on plays only the attacks that shipped (no mix of new takes and today's fallbacks); a dual-wield
+  // hand whose attacks haven't shipped yet keeps its fallbacks
+  const shipped = xs => { const k = xs.filter(x => !!MANIFEST_CLIPS[x]); return k.length ? k : xs; };
+  const live = opts.always ? ids : (ids.some(Array.isArray) ? ids.map(x => (Array.isArray(x) ? shipped(x) : x)) : shipped(ids));
+  const out = resolveAll(live, opts.has, opts.on);
   return out.length ? out : null;
 }
 // Idle (stance) clip of a champion's set, resolved; null while the set isn't on (keep look.idle) unless opts.always.

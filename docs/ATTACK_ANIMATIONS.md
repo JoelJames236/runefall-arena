@@ -229,3 +229,27 @@ looks as before (A/B below). The state → clip map, the manifest tables and wha
 - **Hit**: the chest-hit clip leans back until 0.42 s and is upright again at 0.78 s; trimmed to [0, 0.78].
 - Source of the pilot clips: `assets/models/anims/src/anim_pilot_v5.glb` (all 32 motions made on the master, task
   3aae5edf-641b-4820-aec8-088f014ad17f); `sns.map.json` / `cm.map.json` pick the four + two used.
+
+## Phase 4 lessons (2026-11-28, ~470 takes on the animation master)
+
+- **Let motion travel.** "In place / on a treadmill / no travel / feet planted" froze walks, lunges, staggers, leaps and
+  charges. The loader removes root motion (`inPlace`), so locomotion and stepping moves are prompted to travel;
+  only attacks that really stand keep "feet planted".
+- **Tripo cannot start in mid-air** and never falls face-forward: generate whole jumps / leaps / charges and cut the
+  start / air / land parts from one take; "killed from the front / behind" comes out reversed.
+- **The AI swaps the arms** in about half the one-handed takes (the left arm swings the weapon). Manifest
+  `mirror: true` plays a take mirrored left ↔ right (attack-anims.js `mirrorData`).
+- **Grips.** The master's hands are empty, so the item follows the fist's roll: `grip` is `fist`, `rev` (π about
+  the palm axis: blade out of the little-finger side), `flip` (π about the haft: only the edge turns round) or
+  `pinch` (−π/2: the wands are fitted like a hammer handle, 81–89° off the index finger), or per champion
+  (`{ default: "rev", warrior: "fist" }`). Tome / relic hands are never turned.
+- **Two-handers** need "gripping one pole-axe with BOTH hands, the fists touching on the shaft"; even then most takes
+  keep the hands 0.6–0.9 m apart (the IK reaches grip2 only near the strike).
+- **Staffs and wands point where the thumb points** — and the AI mostly ignores thumb directions in the prompt.
+- **Naming the off-hand item** makes the wrong arm move, in casts too ("spellbook raised" → the book arm moves, the
+  wand stays still). Describe the free hand instead (`offL` keeps it in the idle pose).
+- **Variants.** About 40 % of takes are usable; 3 takes for idles, runs and basic attacks, 2 for the rest, then
+  targeted re-rolls with the fault named in the prompt ("wrist firm, edge leading" stopped the wrist flips).
+- **Picking** is done by agents that build each take through `loadManifest()` on the real champions with their
+  items and measure aim / edge lead (≤ 20°), item through the body, loop seams, foot slide, stride and timing, plus
+  a contact sheet per clip; `build-sets.mjs` (scratchpad) writes the set files and manifest entries from their picks.
