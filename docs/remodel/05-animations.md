@@ -419,10 +419,38 @@ Every one of the 106 abilities and 21 basic attacks now has its own motion (the 
    (or always for dashes, charges, leaps, knockdowns, deaths).
 4. **Additive**: `cm_hit_add`, `cm_silence_add`.
 5. **Look-at**: spine_05 / neck / head turn toward the current target: yaw ≤ 40° (split 30 / 30 / 40 %),
-   pitch ≤ 25° (aim at targets on the bridge). Off during dashes, CC and death.
+   pitch ≤ 25° (aim at targets on the bridge). Off during dashes, CC and death. *Built in §5.1 (yaw ≤ 70°).*
 6. **Race posture**: hunch and knee bend (existing, re-tuned per model).
 7. **IK**: left hand → `grip2` (two-handers, the blunderbuss's fore-end), shield wrist lock, bow string → `nock_r`.
 8. **Finger layer**: per held item (03 §5).
+
+### 5.1 The correction layer (`js/render/aimfix.js`, 2026-11-28)
+
+The AI clips get a few things wrong on every take; one procedural layer fixes them without new clips (built like
+`BowDraw` / `GunAim`, sharing their IK helpers). It runs on assembled champions with a stance set; the hunters keep
+their own draw / aim (the look-at and the strain fade out under them), champions without a set are untouched. Tuning:
+`AIM`, `TWOHAND`, `LOOK`, `STRAIN` at the top of the file; `AIMFIX` switches each part off (QA before / after).
+
+| Part | What it does | Opt in / out |
+|---|---|---|
+| aim | in a window around the clip's `release` / `strike` (in over 0.22 clip-s, held 0.06 s, out over 0.25 s; it comes in twice as fast as the action blends in) the item points at the target: the chest turns about world up by 70 % of the yaw error (≤ 40°: the hips' turn an upper clip loses over running legs), then the wrist (≤ 40°), then the arm about the shoulder (≤ 60°), each on what is left. After the hold, the last frame's turns ride on the follow-through as they fade (no catch-up). Staff: grip +Y; wand / mace: grip → `tip`; the Elemental's relic: its face (+Z). Target: `ch.aimAt` (a world point) or the enemy's chest 8 m along the facing | default for `st` / `wd` / `mc` clips with a marker in the right hand; manifest `"aim": false` (`st_rel_ally`, `st_curse`, `st_omni`, `st_siphon`, `st_buff`), `"aim": "relic"` (`mc_rel_dir`), `"aim": true` (any clip) |
+| upright | staves lean ≤ 14° from upright in the idle and the run (the foot kept ≥ 4 cm above the floor) | `st` stances |
+| carry | running without run arms of its own: staves upright beside the right hip; two-handers across the chest, head over the right shoulder, the left fist ≈ 0.43 m from its shoulder and the right fist up the haft, the left-hand IK asked for. In with the run (0.2 s), out with the action / cast that takes the arms; never deeper into the body than the clip had the item | `st` (until `st_run_up` ships), `th`; per champion `AIM.carryBy` |
+| twoHand | when `grip2` is out of the left arm's reach (0.95 × its length) the weapon moves: the left fist slides up the haft (≤ 0.16 m, fists ≥ 0.12 m apart), the weapon turns about its head (≤ 32°: the head keeps its path) and shifts toward the left shoulder (≤ 0.16 m); the right arm follows by IK, `armIK` then closes the left hand. Each plan is scaled back until the weapon (32 of its own vertices) is no deeper in the body's capsules (radii per champion, `TWOHAND.body`) than the clip had it | `th` clips with `ikL` > 0; manifest `"twoHand": false` |
+| look | head 45 %, neck 35 %, chest 20 % (0 while an aim window runs) turn the face onto the target (`ch.aimAt`; else the facing, yaw only) beyond a 3° dead zone, ≤ 70° yaw / 30° pitch; the face is the head's bind-pose forward | off in deaths, CC, full-body actions, hits, dashes, victory / defeat, druid forms |
+| strain | during a cast the clavicles lift ≤ 3° and the forearms tremble (1.2°, 9.3 / 14.1 Hz) with ease(`castProgress`); let go over 0.12 s when the cast ends | every cast |
+
+Run order: `handLayer` — wrist lock → grip turn → twoHand (carry, reach) → `armIK` → shield → fingers; `update()` —
+hunch, knee → strain → aim / upright / staff carry → look → bow / gun. Measured with the game's own update loop on the
+v2 champions (scratchpad `p4-aimfix.js`, the pickers' metrics; before → after): aim error at the marker, standing and
+running — staves 4–68° → ≤ 0.4°, wands 2.5–18° → ≤ 0.5°, mace 3–21° → ≤ 1.5°, the relic's face 44–57° → ≤ 0.6°; in 2v2
+bot matches the releases' median 8–44° → ≤ 0.4°. Two-handers, left grip centre → `grip2` (mean over the clip; orc /
+dwarf / human): idle 16 / 33 / 17 cm → 5 / 32 / 3, standing attacks 10–32 → 1–17, `th_execute` 22–30 → 3–6, running
+attacks 13–37 → 5–19 (the blend in and out of the carry), the run 79–105 → 0 — the weapon no deeper in the body than the
+clip had it (± 1 cm). The dwarf's idle stays 32 cm short: every plan would push the 1.7 m axe's haft into its belly (a
+`grip2` ≈ 0.30 m from the fist, or a new idle take, would close it). Staves: idle lean 23–44° → 14°, the run 110–129°
+(head-down) → 12–19°, the foot ≥ 2 cm above the floor. Cost: 5–12 µs per champion per frame (casters), ≈ 28 µs (a
+running staff), 30–55 µs (two-handers).
 
 ---
 
@@ -432,7 +460,8 @@ Every one of the 106 abilities and 21 basic attacks now has its own motion (the 
 |---|---|---|---|
 | Melee basic attack | blow lands `hitAt = clamp(0.06 + speed·0.065, 0.13, 0.24)` after the click (0.157 rogue … 0.203 executioner) | `strike` marker lands exactly at `hitAt` | wind-up played at `strike / hitAt` (≤ 2.0×), rest at natural speed; **never skip** the start |
 | Ranged basic attack | bolt spawns at the click | `release` at **0.14 s** (as today; `bw_shot` / `rf_shot` already release at ≤ 0.12) | wind-up compressed the same way. Option R2 (below) removes the compression |
-| Instant ability | damage at the press | `strike` / `release` marker | **R1**: the sim delays the effect of instant melee abilities by `hitAt` (same formula as the basic attack) so the clip's strike lands on the damage. Without R1 the ability clip must strike ≤ 0.08 s after the start |
+| Instant melee ability (**R1, shipped**) | effect lands `hitAt` after the press (the caster's basic-attack formula); cost, cooldown and GCD at the press | `strike` marker lands exactly at `hitAt` | as the melee basic attack: wind-up played at `strike / hitAt` (≤ 2.0×), rest at natural speed (a clip whose wind-up is longer loses its first frames) |
+| Other instant ability | effect at the press | `strike` / `release` marker | the clip strikes / releases `STRIKE_LEAD` (0.07 s) after the start, so it must strike ≤ 0.08 s after its start |
 | Cast | `caststart` → `cast.t` counts down → execute | `<set>_pre_start` → `<set>_pre_loop` until execute → release clip (release ≤ 0.12 s) | `castProgress` drives VFX intensity (hand glow, circle) and a 0–1 additive "strain" (shoulders up 3°, hands tremble) |
 | Cast interrupted / failed | `castfail` / interrupt | `cm_interrupt` | stops the pre-loop |
 | Dash | `dashDir`, 0.22–0.30 s | `cm_dash_fwd` / `cm_dash_back` at rate 0.30 / dur | one play per dash (today AB_ANIM **and** onDash both play it) |
@@ -448,6 +477,63 @@ Every one of the 106 abilities and 21 basic attacks now has its own motion (the 
 **R1, R2, R3 are sim changes** (`js/sim/sim.js`). They shift when damage lands by ~0.15 s, so the balance matrix
 must be re-run after them (`docs/BALANCE.md`, auto-tune). Recommended: **R1 yes**, R2 and R3 only if the feel
 test asks for it.
+
+### R1 — shipped 2026-11-28 (Phase 7)
+
+- **Which abilities**: every ability with `melee: true`, a hostile target and no cast time (`isStrike` in
+  `sim.js`) — 23: Viper Strike, Gutting Edge, Skull Crack, Envenom, Crippling Poison (rogues, 0.158 s), Rending Blow,
+  Crippling Slash, Shield Slam, Execute (warriors, 0.190 s), Rending Axes, Headtaker (Fury 0.164 s, Executioner
+  0.203 s), Holy Strike (0.190 s), Shield Slam of the Protection Paladin (0.184 s), Stormstrike, Lava Lash (0.158 s),
+  Rake, Shred, Ferocious Bite (cat 0.158 s), Maul (bear 0.177 s), Rime Strike, Glacier Cleave (Frost 0.164 s),
+  Crimson Strike, Reaping Strike (Blood 0.197 s). The delay is `meleeHitT` of the caster's own basic attack (a druid
+  form: that form's). Not delayed: casts (Skullsplitter strikes at the end of its cast), area strikes around the
+  caster (Thrash, Ground Breaker, Radiant Storm, Winter's Howl, Sanguine Pulse), charges and leaps (they act on
+  arrival), pet and ranged abilities.
+- **The press** (`execute`) pays cost, cooldown and GCD, breaks stealth and sends the `ab` event at once (with
+  `hit`: s until the blow); the effect waits in `f.strikes` and runs in `updateAuto` next to the basic swing
+  (`landStrike`), at the first sim step at or after press + `hitAt` (0.167–0.217 s at 60 Hz).
+- **The rules while it is under way are the basic swing's** (`landSwing`): nothing the caster suffers stops it
+  (stun, silence, interrupt, pull, a form change, its own blink or dash) except death — a dead caster's strikes are
+  dropped (`checkDeaths`, and `updateFighter` for battleground respawns). At the blow the target must still be
+  there for it, measured from where both stand then: alive and not stealthed, within the ability's range + 0.3
+  (+ the melee leeway while both move) and inside the 200° frontal arc. Otherwise it **misses** (`miss` event with
+  `ab`: "Miss" for the attacker): cost, cooldown and GCD are spent and nothing else happens (no combo point, Holy
+  Power or Runic Power; a finisher keeps its points). Immunity (Divine Shield, spawn protection) is handled by
+  `damage` / `addBuff` as for every hit. Hard bots miss 3.4–4.6 % of their strikes (the target ran, blinked or
+  stealthed in the 0.16–0.20 s); Skull Crack and Shield Slam interrupt at the blow, so a cast that ends within it
+  goes off. Everything the effect reads (combo points, the target's health for Execute / Headtaker, behind for
+  Shred, Killing Cold) is read at the blow.
+- **Flag**: `SIM_FLAGS.R1` in `sim.js` (default on); `false` (or `?r1=0` in the page address) restores the
+  instant effect for A/B tests — the renderer follows the same flag.
+- **Networking**: nothing new in the snapshot (as the swing's pending blow, `f.strikes` lives on the host only);
+  guests see the host's `ab` and `dmg` events in order, and their own press is animated by the same
+  `world.onAbilityAnim` → `strikeDelayFor`, so the predicted clip strikes at the same `hitAt`.
+- **Renderer**: `world.onAbilityAnim` (and the class screen's `previewAbility`) pass `strikeDelayFor(cls, spec, ab)`
+  as `hitAt` to `Character.play`, which times the ability's clip like a swing, with the 2.0× cap of this table
+  (basic swings still use 2.2×); druid forms take it through `FormController.play` → `startAct`. Measured in bot
+  matches at 60 Hz: the clip's strike frame comes 0.150–0.200 s after the press and the damage one frame (17 ms)
+  later (`sns_bash` two), exactly as for basic swings, in every strike that no other blow of the same champion
+  overlapped (45 of 45 in two 2v2 matches). Before, the number came at the press and the hit-stop it started froze the wind-up: the
+  strike frame followed 0.12–0.18 s after the number. Clips that skip part of their start at 2.0×: `dg_stab`
+  0.035 s, `th_execute` 0.087 s, `dw_lash` 0.085 s (re-trim or re-pick in the second pass).
+- **Renderer rules (heroes.js `R1_PLAY`, 2026-11-28)**: a basic swing pressed while an R1 ability's clip is before
+  its strike waits for that strike and then plays timed to its own blow (`play` queues it, `update` starts it); a
+  hit-stop never freezes a wind-up timed to a strike still to come (a new timed action ends the previous blow's
+  hit-stop; a blow's hit-stop is ignored more than 0.04 s before the playing action's own strike). Before, a swing
+  in the wind-up replaced the ability's clip and the previous blow's hit-stop froze the next wind-up, so that strike
+  frame came 0.05–0.15 s late (32 of 141 strikes in 24 hard-bot duels — Fury 7 of 11, Blood 7 of 18). 2v2 bot matches
+  at 30 Hz (5–6 each, `p4-aimfix-game.js`): melee blows whose strike frame is within one frame of the damage event 68 %
+  → 79 % (482 / 707 → 689 / 869), the overlapping ones 39 % → 62 %, Fury 74 % → 87 %; blows no other blow of the same
+  champion overlapped stay ≈ 97 %. Still open: an ability pressed during a swing's wind-up replaces the swing. The impact bursts `vfx.js` plays on the `ab`
+  event (Skull Crack, Shield Slam, Holy Strike, Shield Slam of the paladin) and press sounds that are impacts
+  (`AB_SOUND`: `melee_heavy`, `shield`, `stun`, `mark_pop` …) still come at the press — they can use the `ab`
+  event's `hit` or the `dmg` event.
+- **R2 / R3 / R4: not done** — no feel test asked for them. R2 (a ranged bolt leaving at its release) would give
+  every strafing target 0.14 s more to dodge each ranged basic attack — ranged hit rates moved the lab by 10+
+  points in earlier updates — for a gap the bolt leaving the weapon tip already hides (`VFX.syncProjectiles`, the
+  bow / gun layers loose on the game's release); R3 (pet damage at the clip's strike) is a 0.07 s gap and belongs with
+  the creature clips of Phase 5 once their strike markers are measured; R4 (hitbox per minion kind) is not a timing
+  issue and moved Enhancement by 6 points the last time a pet hitbox changed.
 
 ---
 

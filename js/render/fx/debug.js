@@ -6,6 +6,9 @@
 //   __fx.frameDraws()     renderer draw calls of one whole rendered frame (all passes)
 //   __fx.showAtlas(on)    overlay the 2048² atlas with its cell ids
 //   __fx.atlasPNG()       the atlas as a PNG data URL (for the KTX2 bake)
+//   __fx.harness(cls, spec, opts)  fire every ability of a class at a dummy: contact sheet + budgets (fx/harness.js)
+//   __fx.botMatch(roster, opts)    an all-bot match at a fixed 30 fps: frame times, FX budgets, errors (fx/harness.js)
+//   __fx.spells()         the ability effects' state (SpellFX: projectiles, states, zones, casts, errors)
 import * as THREE from 'three';
 import { CELL, CELLS, cellRect } from './atlas-layout.js';
 import { SCHOOLS } from './palette.js';
@@ -96,6 +99,10 @@ export function installFxDebug(fx, world) {
       }
     },
     atlasPNG() { return fx.atlas.canvas().toDataURL('image/png'); },
+    harness(cls, spec, opts) { return import('./harness.js').then(m => m.runHarness(world, cls, spec, opts)); },
+    botMatch(roster, opts) { return import('./harness.js').then(m => m.runBotMatch(world, roster, opts)); },
+    spells() { return world.spells ? world.spells.stats() : null; },
+    get errors() { return world.spells ? world.spells.errors : []; },
   };
   window.__fx = api;
   return api;

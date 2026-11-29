@@ -179,6 +179,7 @@ export class ParticlePool {
     return i;
   }
   moveHeld(i, x, y, z) { const o = i * FS; this.f[o] = x; this.f[o + 1] = y; this.f[o + 2] = z; this.heldDirty = true; }
+  sizeHeld(i, s) { const o = i * FS; this.f[o + 8] = s; this.f[o + 9] = s; this.heldDirty = true; }
   release(i) {
     if (i < this.ring || i >= this.cap) return;
     this.f[i * FS + 7] = 0; this.death[i] = -1e9; this.heldDirty = true;

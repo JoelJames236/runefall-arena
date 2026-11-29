@@ -5,7 +5,10 @@ How balance is measured, where every spec stands, and what changed (so it can be
 ## How it is measured
 
 All numbers come from the balance lab ([`balance.html`](../balance.html)), which runs the real combat
-simulation headless with the bots on **hard**. Bots use exactly the player rules (cooldowns, GCD, ranges, line of
+simulation headless with the bots on **hard** — or, much faster, from the same measurement and auto-tune on the
+game's own modules in Node worker threads: `node tools/balance-lab.mjs mode=measure|tune fmt=duel|team n=20 r1=1
+workers=10 [tuning=file.json] [out=file.json]` (a full 1v1 + 2v2 auto-tune in about 3 minutes; paste the printed
+table into `js/data/tuning.js`). Bots use exactly the player rules (cooldowns, GCD, ranges, line of
 sight, resources, swing timers, and — since this update — attacks only while "holding the attack button").
 
 | Test | Conditions |
@@ -18,6 +21,64 @@ The AI is not an expert human, so treat the win rates as a guide: a spec far out
 outlier; differences of a few points are noise (±3 % in 1v1, ±2.5 % in 2v2 at these sample sizes).
 Rage users look weak against the passive dummy because nothing hits them back (rage comes from dealing and
 taking damage) — the benchmark measures the kit, the matrix measures the fight.
+
+## R1 — instant melee abilities land with their blow, and a new auto-tune (2026-11-28)
+
+The 23 instant melee abilities (Viper Strike, Rending Blow, Holy Strike, Rake, Rime Strike …) now deal their damage
+and effects a moment after the press — the caster's basic-attack hit time, 0.16–0.20 s — so the number lands on the
+clip's strike (`SIM_FLAGS.R1` in `js/sim/sim.js`; rules in `docs/remodel/05-animations.md` §6). Measured with
+balance.html's own measurements and Auto-tune, run headless on the same modules, hard bots, all 22 specs:
+
+| | 1v1 (40 rounds per pairing; validation 80) | 2v2 (6,000 random games; validation 12,000) |
+| --- | --- | --- |
+| R1 off, old factors | 43.0–54.5 %, spread 3.0, median round 23.4 s | 44.7–54.4 %, spread 2.6, median round 46.9 s, first kill 17.9 s |
+| R1 on, old factors | 40.1–56.8 %, spread 4.5, median 23.7 s | 43.8–57.2 %, spread 4.2, median 47.6 s, first kill 18.2 s |
+| **R1 on, new factors** | **47.4–52.1 %, spread 1.3**, median 23.7 s (18,480 rounds) | **47.5–52.1 %, spread 1.1**, median 46.8 s, first kill 18.1 s (12,000 games) |
+
+("Spread": standard deviation of the 22 win rates around 50 %; the sampling noise per spec is ±1.2 points in the
+validation runs, so what is left is noise.)
+
+**What R1 moved** (old factors, off → on): melee lost — 1v1 Executioner −6.7, Arms −5.0, Protection Warrior −2.9,
+Crusader −2.6, Fury −2.5; 2v2 Arms −5.6, Fury −4.6, Crusader −3.7, Protection Warrior −2.9, Subtlety −2.8 — and the
+casters and ranged specs gained (1v1 Curser +6.7, Summoner +4.3, Fire +3.5, Discipline and Restoration +3.4; 2v2
+Fire +4.2, Sharpshooter +3.7, Beastmaster +3.2, Frost +3.0). Three reasons: 3.5 % (1v1) / 4.1 % (2v2) of the strikes
+now miss because the target ran, blinked or vanished before the blow (Enhancement 5.5 %, Crusader 4.6 %, Fury 2.0 %
+in 1v1); Skull Crack and Shield Slam interrupt at the blow, so a cast that ends within it goes off; and every strike
+lands 0.16–0.20 s later, which leaves defensives and heals a little more time. Rounds stay as long as before.
+
+The old table was already off before R1 (spread 3.0 / 2.6 instead of 1.8 on 2026-11-26: the Dread Knight joined and
+the simulation changed since), so the new auto-tune (8 passes, starting from the file) corrects both. Paste-ready
+in `js/data/tuning.js`; `bg5` stays a copy of `team`. The table is measured with R1 on — with `SIM_FLAGS.R1 = false`
+the melee specs sit about 3–7 points too high.
+
+| Spec | 1v1 factor | 1v1 % | 2v2 factor | 2v2 % |
+| --- | --- | --- | --- | --- |
+| Mage — Frost | 0.959 → 0.918 | 51.5 | 1.145 → 1.076 | 49.1 |
+| Mage — Fire | 0.986 → 0.963 | 50.9 | 1.125 → 1.055 | 50.1 |
+| Rogue — Subtlety | 1.004 → 1.016 | 48.3 | 0.918 → 0.988 | 50.5 |
+| Rogue — Assassination | 1.016 → 1.016 | 52.1 | 0.927 → 0.972 | 48.5 |
+| Warrior — Protection | 1.000 → 1.054 | 47.4 | 0.894 → 0.933 | 47.5 |
+| Warrior — Arms | 0.997 → 1.049 | 49.4 | 1.026 → 1.061 | 48.8 |
+| Berserker — Fury | 0.999 → 1.034 | 49.9 | 0.989 → 1.023 | 48.7 |
+| Berserker — Executioner | 1.006 → 1.045 | 49.4 | 0.946 → 0.996 | 50.9 |
+| Paladin — Crusader | 1.029 → 1.045 | 49.6 | 0.971 → 0.973 | 50.3 |
+| Paladin — Protection | 1.005 → 1.000 | 49.1 | 0.979 → 1.000 | 49.6 |
+| Priest — Discipline | 1.021 → 1.051 | 51.5 | 1.017 → 0.997 | 49.6 |
+| Priest — Shadow | 1.031 → 1.038 | 50.3 | 0.950 → 0.937 | 50.0 |
+| Shaman — Elemental | 0.974 → 0.984 | 49.0 | 1.090 → 1.077 | 51.2 |
+| Shaman — Enhancement | 0.987 → 0.992 | 51.5 | 0.937 → 0.971 | 51.3 |
+| Hunter — Beastmaster | 0.990 → 0.944 | 49.6 | 1.076 → 1.013 | 50.0 |
+| Hunter — Sharpshooter | 1.018 → 0.967 | 48.8 | 1.110 → 1.054 | 51.6 |
+| Necromancer — Summoner | 0.977 → 0.944 | 50.7 | 1.018 → 0.984 | 50.7 |
+| Necromancer — Curser | 0.954 → 0.892 | 49.2 | 0.997 → 0.938 | 48.9 |
+| Druid — Feral | 1.023 → 1.029 | 48.5 | 0.903 → 0.949 | 51.1 |
+| Druid — Restoration | 1.015 → 0.963 | 51.5 | 1.010 → 0.950 | 50.1 |
+| Dread Knight — Frost | 1.000 → 1.051 | 51.7 | 0.960 → 0.995 | 52.1 |
+| Dread Knight — Blood | 1.000 → 1.015 | 50.2 | 1.150 → 1.164 | 49.3 |
+
+The largest corrections are the casters' 2v2 bonus coming down (Frost, Fire, Sharpshooter, Beastmaster −5 to −6 %)
+and Curser's 1v1 factor (0.892, the lowest): it was R1's biggest winner in 1v1 (+6.7 points). The 5v5 numbers in the
+next sections were measured before this table.
 
 ## New class: Dread Knight (2026-11-28)
 
@@ -32,7 +93,8 @@ real code (hard bots, 40 rounds per 1v1 pairing, 800 random 2v2 games per spec):
 Frost beats casters and ranged specs it can pull in (Discipline, Shadow, Elemental, Summoner 100 %) and loses to
 melee (Crusader, Feral 0 %); Blood beats melee and loses to kiting damage-over-time casters — like Protection
 Paladin. Without its pull (Grave Chains) the class drops to 32 % / 43 % in 1v1. The other specs' tables below were
-measured before it existed; the next full lab run includes it. Details: `docs/remodel/09-dread-knight.md` §8.
+measured before it existed; the R1 run above includes it (its factors are auto-tuned there). Details:
+`docs/remodel/09-dread-knight.md` §8.
 
 ## Players vs bots — ranged aim assist and more human bots (2026-11-27)
 
@@ -177,6 +239,9 @@ damage); burst specs (Subtlety, Sharpshooter, Elemental, Summoner) have the high
 Elemental and Enhancement in 2v2 (41–42 %), Protection Warrior in 2v2 (62 %, Shieldwall), the Priests in 2v2 (59 %).
 
 ## Current state — arena tuning (auto-tuned)
+
+(How the factors work. The table in this section is the first auto-tune, 2026-11-26, with 20 specs; the factors in
+use now are the R1 table at the top.)
 
 Ability numbers alone could not balance both formats: the kit that wins duels (self-healing, kiting, single-target
 burst) is not the kit that wins team fights (team defense, cleave, peels). After six manual passes specs still sat at

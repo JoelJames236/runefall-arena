@@ -1,7 +1,7 @@
 // Authoritative combat simulation. Runs on the host (or locally vs. AI).
 // Pure logic — no rendering — so it can be serialized and driven over the network.
 // Supports any number of fighters split into two teams (1v1 and 2v2).
-import { CLASSES, kit, kitOf, validSpec } from '../data/classes.js';
+import { CLASSES, kit, kitOf, validSpec, specsOf } from '../data/classes.js';
 import { tuningOf } from '../data/tuning.js';
 
 export const ARENA_R = 29;
@@ -36,6 +36,26 @@ const MOVE_QUEUE = 0.45;          // s a cast pressed while still moving waits f
 // A melee swing lands a moment after it starts (the weapon has to travel): heavier weapons take longer.
 // The renderer lines the swing animation up with this, so the blow, the number and the sound coincide.
 export const meleeHitT = A => Math.max(0.13, Math.min(0.24, 0.06 + A.speed * 0.065));
+// R1 (docs/remodel/05-animations.md §6): an instant melee ability (flag `melee`: needs its target in reach and in
+// front, no cast time) lands like a basic melee swing — its effect comes meleeHitT(the caster's basic attack) after the
+// press, so the clip's strike, the number and the sound coincide. The press pays cost, cooldown and GCD and breaks
+// stealth at once, as before; the blow then follows the swing's rules (landStrike). SIM_FLAGS.R1 = false brings
+// back the instant effect (A/B tests: set it in the lab, or ?r1=0 in the page address).
+export const SIM_FLAGS = { R1: !(typeof location !== 'undefined' && /[?&]r1=0(&|$)/.test(location.search || '')) };
+export const isStrike = ab => !!(ab && ab.melee && ab.target && !(ab.cast > 0));
+// s from the press until this fighter's ability `ab` takes effect (0: at once)
+export const strikeDelay = (f, ab) => (SIM_FLAGS.R1 && isStrike(ab) ? meleeHitT(kitOf(f).auto) : 0);
+// the same by class / spec / ability id (the renderer, the guest's prediction): a form's own ability (druid cat /
+// bear) uses that form's basic attack
+export function strikeDelayFor(cls, spec, abId) {
+  if (!SIM_FLAGS.R1 || !CLASSES[cls]) return 0;
+  const S = specsOf(cls).find(s => s.id === validSpec(cls, spec));
+  for (const form of S && S.forms ? Object.keys(S.forms) : [null]) {
+    const k = kit(cls, spec, form), ab = k.abilities.find(a => a && a.id === abId);
+    if (ab) return isStrike(ab) ? meleeHitT(k.auto) : 0;
+  }
+  return 0;
+}
 
 // ---------------------------------------------------------------- aimed basic attacks
 // Basic attacks go where the player aims — the dot in the middle of the screen — not to the selected target.
@@ -436,7 +456,7 @@ function makeFighter(id, spec) {
     x: 0, y: 0, z: 0, vy: 0, yaw: 0, hp: C.hp, maxHp: C.hp,
     res: C.resStart ?? C.res, maxRes: C.res, resType: C.resType,
     cds: [0, 0, 0, 0, 0, 0], ch: C.abilities.map(a => a.charges || 0), gcd: 0, cast: null, buffs: [], cp: 0, stamina: 100, alive: true,
-    moving: false, sprinting: false, autoT: 0, atkReq: 0, atkHold: false, atkWarn: false, swing: null, forceSeq: 0, forceYaw: 0, locked: false, dash: null,
+    moving: false, sprinting: false, autoT: 0, atkReq: 0, atkHold: false, atkWarn: false, swing: null, strikes: [], forceSeq: 0, forceYaw: 0, locked: false, dash: null,
     target: -1, friend: -1, dr: {}, queued: null, moveDir: null,
     stats: freshStats(),
   };
@@ -482,7 +502,7 @@ export class Sim {
       const C = kitOf(f);
       Object.assign(f, {
         hp: Math.round(C.hp * this.vitality(f)), maxHp: Math.round(C.hp * this.vitality(f)), res: C.resStart ?? C.res, maxRes: C.res, cds: [0, 0, 0, 0, 0, 0], ch: C.abilities.map(a => a.charges || 0), gcd: 0, cast: null, buffs: [],
-        cp: 0, stamina: 100, alive: true, vy: 0, y: 0, dash: null, locked: false, dr: {}, queued: null, autoT: 0, atkReq: 0, atkHold: false, atkWarn: false, swing: null, form: kit(f.cls, f.spec).defaultForm || null, petT: 0,
+        cp: 0, stamina: 100, alive: true, vy: 0, y: 0, dash: null, locked: false, dr: {}, queued: null, autoT: 0, atkReq: 0, atkHold: false, atkWarn: false, swing: null, strikes: [], form: kit(f.cls, f.spec).defaultForm || null, petT: 0,
         target: this.defaultTarget(f), friend: -1, kc: false, autoN: 0, taken: [],
       });
       const s = this.spawnOf(f);
@@ -720,8 +740,28 @@ export class Sim {
     if (ab.charges) { f.ch[idx]--; if (f.cds[idx] <= 0) f.cds[idx] = ab.cd; } // charges refill one at a time
     else f.cds[idx] = ab.cd;
     if (!ab.keepStealth) this.removeBuff(f, 'stealth');
-    this.event({ e: 'ab', id: f.id, ab: ab.id, tid: t ? t.id : -1 });
+    // R1: an instant melee strike takes effect when its blow lands (hit: s from now, for the renderer and the lab)
+    const hit = t && t !== f ? strikeDelay(f, ab) : 0;
+    this.event(hit ? { e: 'ab', id: f.id, ab: ab.id, tid: t.id, hit } : { e: 'ab', id: f.id, ab: ab.id, tid: t ? t.id : -1 });
+    if (hit) { (f.strikes || (f.strikes = [])).push({ ab, t, opts: opts || {}, at: this.time + hit }); return; }
     ab.exec(this, f, t || f, opts || {});
+  }
+
+  // R1: the blow of an instant melee ability, meleeHitT after the press — by the basic attack's rules (landSwing):
+  // nothing stops a blow that is under way (a stun, silence, interrupt, pull, form change or blink of the caster
+  // meanwhile), only the caster's death (its strikes are dropped). At the blow the target must still be
+  // there for it: alive and not stealthed, within the ability's reach (+ the melee leeway while both move) and inside
+  // the frontal arc — measured from where both stand now. Otherwise it misses ("Miss" for the attacker): the cost,
+  // cooldown and GCD are spent and nothing else happens (no combo point, Holy Power or Runic Power; a finisher keeps
+  // its points). An immune target (Divine Shield, spawn protection) is handled by damage / addBuff as for any hit.
+  landStrike(f, s) {
+    const t = s.t, ab = s.ab;
+    if (!this.visibleTo(t, f) || t.team === f.team || this.dist(f, t) > ab.range + 0.3 + meleeBonus(f, t) || Math.abs(angleDiff(f.yaw, angleTo(f, t))) > FACE_ARC) {
+      const fw = this.forward(f);
+      this.event({ e: 'miss', id: f.id, ab: ab.id, tid: t.id, x: f.x + fw.x * 2.2, y: f.y + 1.4, z: f.z + fw.z * 2.2, melee: true });
+      return;
+    }
+    ab.exec(this, f, t, s.opts);
   }
 
   cancelCast(f, interrupted) {
@@ -819,6 +859,8 @@ export class Sim {
     f.autoT = Math.max(0, f.autoT - dt);
     // a melee swing that is already under way lands now (see meleeHitT)
     if (f.swing && (f.swing.t -= dt) <= 0) { const s = f.swing; f.swing = null; this.landSwing(f, s, A); }
+    // ...and so do the instant melee abilities under way (R1, landStrike)
+    if (f.strikes && f.strikes.length) for (let i = 0; i < f.strikes.length; i++) { const s = f.strikes[i]; if (this.time + 1e-9 >= s.at) { f.strikes.splice(i--, 1); this.landStrike(f, s); } }
     const had = f.atkReq > 0;
     f.atkReq = Math.max(0, f.atkReq - dt);
     if (!A || !(f.atkHold || had)) return;
@@ -856,7 +898,7 @@ export class Sim {
 
   // ------------------------------------------------------------ per-tick fighter logic
   updateFighter(f, dt) {
-    if (!f.alive) return;
+    if (!f.alive) { if (f.strikes && f.strikes.length) f.strikes.length = 0; return; } // a dead caster's blows never land (battleground respawns too)
     const C = kitOf(f);
     f.gcd = Math.max(0, f.gcd - dt);
     for (let i = 0; i < 6; i++) {
@@ -1496,7 +1538,7 @@ export class Sim {
     const dead = this.fighters.filter(f => f.alive && f.hp <= 0);
     if (!dead.length) return;
     for (const f of dead) {
-      f.alive = false; f.cast = null; f.dash = null; f.locked = false; f.atkReq = 0; f.atkHold = false; f.swing = null; f.queued = null; f.buffs = [];
+      f.alive = false; f.cast = null; f.dash = null; f.locked = false; f.atkReq = 0; f.atkHold = false; f.swing = null; f.strikes = []; f.queued = null; f.buffs = [];
       const k = this.fighters[f.killer]; if (k && k.team !== f.team) k.stats.kills++;
       this.event({ e: 'death', id: f.id, killer: f.killer ?? -1 });
       for (const o of this.fighters) if (o.target === f.id) { o.atkReq = 0; if (o.cast && o.cast.tid === f.id) this.cancelCast(o, false); }

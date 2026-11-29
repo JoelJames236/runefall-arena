@@ -575,6 +575,13 @@ export function prepItem(id, sp, rawPath, outPath, opts = {}) {
   if (q) D.push(`rot [${sp.rot.join(', ')}]°`); if (mir >= 0) D.push(`mirror ${sp.mirror} (geometry mirrored, winding reversed)`);
   let L = L0.map(p => fix(scl(p, k))), S = toLocal(M.S, F.c, F.X, F.Y, F.Z, k).map(fix);
   let N = M.N.map(n => fix(norm([dot(n, F.X), dot(n, F.Y), dot(n, F.Z)])));
+  // flatten (opt-in, 0 < f < 1): squash the item along its own Z (a shield's bowl, a tome's thickness) — Tripo makes
+  // shields 2–3× deeper than the blueprint; normals follow the squash
+  if (sp.flatten > 0 && sp.flatten < 1) {
+    const f = sp.flatten;
+    L = L.map(p => [p[0], p[1], p[2] * f]); S = S.map(p => [p[0], p[1], p[2] * f]); N = N.map(n => norm([n[0], n[1], n[2] / f]));
+    D.push(`flatten ×${f} along Z`);
+  }
   const I = Uint32Array.from(M.I); if (mir >= 0) for (let t = 0; t < I.length; t += 3) { const a = I[t + 1]; I[t + 1] = I[t + 2]; I[t + 2] = a; }
   const ls = F.line ? fix(scl(toLocal([F.line], F.c, F.X, F.Y, F.Z)[0], k)) : null;
   let G = new Grip(L, I, S, ls && [ls[0], ls[2]]); G.isBow = sp.frame === 'bow';

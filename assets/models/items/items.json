@@ -284,7 +284,8 @@
    "origin": {
     "centre": true,
     "back": "rearmost"
-   }
+   },
+   "flatten": 0.4
   },
   "greataxe_orc": {
    "kind": "axe2",

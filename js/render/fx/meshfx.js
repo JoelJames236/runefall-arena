@@ -76,6 +76,16 @@ void main() {
   float v = vUv.y;
   float m = cell >= 0.0 ? atlasTile(cell, vec2(vUv.x * rep, v - uTime * scroll)).a : 1.0;
   a *= pow(1.0 - v, 1.3) * smoothstep(0.0, 0.06, v) * (0.35 + 0.65 * fres) * m;
+#elif defined(PRIM_PLATE)
+  float u = vUv.x, v = vUv.y;
+  float inside = smoothstep(0.0, 0.05, u) * (1.0 - smoothstep(0.95, 1.0, u)) * smoothstep(0.0, 0.04, v) * (1.0 - smoothstep(0.96, 1.0, v));
+  float d = min(min(u, 1.0 - u) * 1.6, min(v, 1.0 - v));
+  float rim = 1.0 - smoothstep(0.02, 0.09, d);
+  float m = cell >= 0.0 ? atlasTile(cell, vec2(u * rep, v * rep * 0.7 + uTime * scroll)).a : 0.5;
+  // rivets: a row along the top and bottom rim, glinting one after another
+  vec2 q = vec2(fract(u * 7.0) - 0.5, (min(v, 1.0 - v) - 0.07) * 6.0);
+  float rivet = (1.0 - smoothstep(0.08, 0.16, length(q))) * (0.4 + 0.6 * pow(max(0.0, sin(uTime * 2.6 + floor(u * 7.0) * 1.7 + step(0.5, v) * 2.0)), 8.0));
+  a *= inside * (0.18 + 0.55 * fres + 0.55 * rim + 0.25 * m) + rivet * 1.4;
 #elif defined(PRIM_CONE)
   float v = vUv.y;                                     // 0 at the base rim … 1 at the apex
   float m = cell >= 0.0 ? atlasTile(cell, vec2(vUv.x * rep, v - uTime * scroll)).a : 1.0;
@@ -112,6 +122,7 @@ function ringGeometry(seg = 64) {
 function discGeometry() { const g = new THREE.PlaneGeometry(2, 2); g.rotateX(-Math.PI / 2); return g; } // lies in x/z, faces +y
 function cylGeometry() { const g = new THREE.CylinderGeometry(1, 1, 1, 40, 1, true); g.translate(0, 0.5, 0); return g; } // base at y 0
 function coneGeometry() { const g = new THREE.ConeGeometry(1, 1, 40, 1, true); g.translate(0, 0.5, 0); return g; }       // apex at y 1
+function plateGeometry() { const g = new THREE.CylinderGeometry(1, 1, 1, 18, 4, true, -0.96, 1.92); g.translate(0, 0.5, 0); return g; } // 110° of a cylinder round +Z, base at y 0
 
 export const PRIMS = {
   ring: { geo: ringGeometry, cap: 48, side: THREE.DoubleSide, def: 'PRIM_RING' },
@@ -119,6 +130,7 @@ export const PRIMS = {
   cylinder: { geo: cylGeometry, cap: 24, side: THREE.DoubleSide, def: 'PRIM_CYL' },
   cone: { geo: coneGeometry, cap: 16, side: THREE.DoubleSide, def: 'PRIM_CONE' },
   disc: { geo: discGeometry, cap: 48, side: THREE.DoubleSide, def: 'PRIM_DISC' },
+  plate: { geo: plateGeometry, cap: 8, side: THREE.DoubleSide, def: 'PRIM_PLATE' },
 };
 
 export class MeshFX {
@@ -142,7 +154,7 @@ export class MeshFX {
     const persistent = !(o.dur > 0 && o.dur < 1e5);
     const i = P.alloc(persistent); if (i < 0) return null;
     const sy = o.sy ?? 1;
-    P.setTransform(i, o.x, o.y, o.z, 1, prim === 'cylinder' || prim === 'cone' ? sy : 1, 1, o.nx ?? 0, o.ny ?? 1, o.nz ?? 0, o.yaw || 0);
+    P.setTransform(i, o.x, o.y, o.z, 1, prim === 'cylinder' || prim === 'cone' || prim === 'plate' ? sy : 1, 1, o.nx ?? 0, o.ny ?? 1, o.nz ?? 0, o.yaw || 0);
     P.begin(i, o.dur, o.fadeIn ?? 0, o.fadeOut ?? (persistent ? 0.25 : (o.dur || 0) * 0.6));
     const d = P.data, k = i * 16, c = o.color;
     d[k + 4] = c.r; d[k + 5] = c.g; d[k + 6] = c.b; d[k + 7] = o.alpha ?? 1;

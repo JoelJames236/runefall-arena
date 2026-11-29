@@ -69,6 +69,36 @@ hexagram · holy ray · sunburst · feather · leaf ×2 · petal · vine · thor
 shadow tendril ×2 · void eye · skull (☠) · flag (⚑) · scales (⚖) · curse sigil ×3 · bone shard ×2 · stone chip ×2 ·
 dust · shockwave ring · star (stun) · wisp · moon disc · arrow streak · footprint (paw) · gradient ramps ×4.
 
+### 2.2 Phase 6: ability effects on FX (implementation, 2026-11-28)
+
+**Done for 5.1–5.4** (Mage Frost + Fire, Rogue Subtlety + Assassination, Warrior Protection + Arms: every basic attack and
+ability), the shared §4 states for every class, 7 of the 26 projectile kinds. Everything else still runs on vfx.js.
+
+| File (js/render/fx/) | What |
+|---|---|
+| `spells.js` | **SpellFX**, made by World: gets every sim event (`World.fxEvent`) and the view each frame (`update`, after `syncBuffs`); routes them to the class modules; tells vfx.js what it owns (`ownsEvent / ownsProjectile / ownsZone / ownsCast / ownsBuff`) so the old VFX skips exactly that; arms the weapon trails; every handler runs in try/catch (`__fx.errors`) |
+| `classes/index.js` | the registry: `MODULES = [mage, rogue, warrior]` — **a new class = its module + one line here** |
+| `classes/<cls>.js` | one module per class: `autos`, `abilities`, `projectiles`, `fx`, `blinks`, `dashes`, `zones`, `states`, `buffs` (buff → state key), `harness` |
+| `blocks.js` | shared event-time blocks (§4): `spray`, `shards`, `pop`, `mist`, `groundMark` (alpha: scorch / crater / shadow), `cracks`, `streak`, `runeFlash`, `shockwave`, `gather`, `afterimage`, and **CastFX** (cast_circle + hand_gather + the growing orb) |
+| `states.js` | §6 manager (one look per state key per fighter; a stealthed enemy shows nothing) + the shared looks: `stun`, `silence`, `root_<frost / nature / earth>`, `slow_<school>`, `dot_<school>`, `speed_<school>`, `iconLook`; the sim's buff names of **all** classes → school (ROOT / SLOW / DOT / SPEED tables; unknown names stay with vfx.js) |
+| `projectiles.js` | §7 runtime + the `look()` archetype (core, halo, flame flipbook, orbiting motes, mesh, ring, trails); a projectile appearing while its caster's release is pending is **held back and leaves from the weapon at the clip's release** |
+| `projmesh.js` | lit procedural projectile meshes in the world scene (icicle, rock, vial), one InstancedMesh each (≤ 3 draws) |
+| `harness.js` | `__fx.harness(cls, spec)` (contact sheet + budgets) and `__fx.botMatch(roster)` (all-bot match, fixed 30 fps) |
+
+Core additions: `fx.plate` (a curved shield-wall primitive with glinting rivets), `fx.sprite` (held sprite, resizable),
+`fx.after`, `Slot.orient`, `fx.warmColors`; `flashSphere` is now a glow sprite (the fresnel sphere read as a bubble).
+**Timing**: hands / muzzles go off at the clip's `release` / `strike` marker (`C.release`: the action heroes.js starts
+for the event, `cur.pre` s after its start; fallback 0.07 s, ranged basic attacks 0.14 s); melee impacts on the sim's
+`dmg` event (R1: the blow; a miss draws none); vfx.js's press-time impacts of Skull Crack, Shield Slam, Holy Strike and
+the Paladin's Shield Slam moved to the blow too.
+
+**Measured** (harness, one caster, 1280×720, Kingsreach, high): FX ≤ 6 draws, ≤ 260 live particles (Arcane Comet), frame
+CPU 0.7–2.2 ms avg. All-bot 2v2 (35–40 s, 30 fps, converted classes, and converted vs. Paladin + Priest): FX CPU
+0.04–0.10 ms avg / ≤ 0.2 ms max, ≤ 679 live particles, ≤ 8 FX draws, whole frame 116–124 draws avg, no errors.
+Contact sheets (rows = basic attack + 6 abilities, columns = A hands / cast · B delivery · C impact · D what stays):
+`docs/images/fx6-<class>-<spec>.jpg`. A one-off 0.5–2.8 s frame on a page's first
+Fade is not the effect code (FX CPU ≤ 0.6 ms in that frame) — likely the first use of the stealth clips.
+
 ---
 
 ## 3. School palette
@@ -141,6 +171,11 @@ Column **Clip** refers to `05-animations.md`. "→" = travels to the target. Siz
 | **Mana Ward** (absorb 380) | `wd_buff` | the tome's sigil flares | — | — | arcane `shell` r 1.0: hexagonal rune pattern, 0.2 opacity, ripples where hits land, cracks at 30 % left, shatters into lilac glass |
 | **Arcane Comet** (cast 2.0 s, stun) | `wd_pre_omni_*` → `wd_rel_heavy` | arcane `cast_circle` r 1.5, orb grows above the head, 2 rune rings orbit it | **comet** 1.05 with a spinning rune ring and long star trail; shatters on cover ("Blocked") | star burst 60, rune shockwave r 8, pillar 9 high, 70-intensity flash, then `stun` | — |
 
+**Status (Phase 6, done)**: every row. Deviations: the Arcane Shift afterimage is a lilac light column + motes (no
+copy of the skinned pose); Frostbite only slows in the sim → frost pop + `slow_frost`; Glacial Nova's spikes are upright
+atlas crystals (particles) in 6 rings, its "frozen legs" = `root_frost` (8 ice crystals on held sprites + frost ring);
+the comet's rune ring and the cast's two orbiting rings are rune discs; the icicles are procedural meshes (projmesh.js).
+
 ### 5.2 Mage — Fire (Sun Elf)
 
 | Ability | Clip | Hands / cast | Delivery | Impact | Persistent |
@@ -152,6 +187,12 @@ Column **Clip** refers to `05-animations.md`. "→" = travels to the target. Siz
 | **Blazing Step** (dash 11 m) | `cm_dash_fwd` | — | burning footprints along the path (decals, 2 s), flame burst at start | fire ring at the end | — |
 | **Mana Ward** | `wd_buff` | as Frost but the shell's runes are fire-orange | | | |
 | **Meteor** (cast 1.0, zone r 5, lands at 1.4 s) | `wd_pre_omni_*` → `wd_rel_calldown` | fire pillar of light at the caster | telegraph decal (hostile edge), a burning rock (mesh 0.9) falls from 25 m with a fire + smoke tail, its shadow grows on the decal | 90 debris, crater decal 3 m (3 s), 14 rocks, flash 90, pillar; `cm_knockdown` | burning ground 1.5 s |
+
+**Status (Phase 6, done)**: every row. Deviations: scorch / crater marks are alpha ground particles (the decal pass is
+additive: it can't darken); Meteor's rock is a procedural mesh and its shadow an alpha ground particle growing with the
+fall; the burning footprints are flame-tongue ground marks + small flames (the atlas has a paw, no foot); Fire's Mana
+Ward adds an orange hex layer over the arcane shell; flames start between core and glow (`warmColors`) so they stay
+orange on the bright Kingsreach floor.
 
 ### 5.3 Rogue — Subtlety / Assassination (Human)
 
@@ -169,6 +210,12 @@ Column **Clip** refers to `05-animations.md`. "→" = travels to the target. Siz
 | **Crippling Poison** | `dg_hamstring` | — | melee | green slash | `slow_poison`, `dot_poison` |
 | **Plague Cloud** (zone r 6, 6 s) | `dg_toss` | — | a glass vial (mesh) arcs to the target and shatters | — | green fog decal + rising poison bubbles; hostile edge for enemies |
 
+**Status (Phase 6, done)**: every row. Deviations: Gutting Edge has no bleed in the sim → blood spray scaled by the
+damage, gold arc + crit flourish at 4+ points; Fade for allies is a violet fresnel **shell** (the fresnel edge on the body
+itself needs the champion material, 07 §4) and enemies see nothing from FX (world.js keeps today's 0.12 within 5 m — the
+heat shimmer needs a distortion pass); the Plague Cloud vial is tossed by `C.toss` (no sim projectile); Ambush also
+turns the basic-attack trail shadowstep while ready.
+
 ### 5.4 Warrior — Protection (Orc) / Arms (Orc)
 
 | Ability | Clip | Hands / cast | Delivery | Impact | Persistent |
@@ -184,6 +231,11 @@ Column **Clip** refers to `05-animations.md`. "→" = travels to the target. Siz
 | **Die by the Sword** (−35 % 5 s) | `th_parry` | — | — | — | the weapon glows white-steel, **parry sparks** spray when hit (own look) |
 | **Execute** | `th_execute` | — | melee | big blood + crit-style shockwave, screen shake 0.2 | — |
 | **Bladestorm** (leap + whirl 3 s) | `th_leap_*` → `th_whirl` | — | leap: dust trail; landing: earth shockwave r 6 | per tick: sparks | blade ring r 2.6, red-steel |
+
+**Status (Phase 6, done)**: every row except the renames (data, classes.js) and the "wider" Arms trail (the trail spans
+`trail_base` → `tip` of the item; Arms gets dust on its hits instead). Iron Bulwark's wall is the new `plate` primitive
+following the facing; the blade rings of Steel Tempest / Bladestorm are two spinning ring primitives + dust (not a
+ribbon on the weapon tip); Die by the Sword = glow sprites on the axe's tip and `trail_base` + parry sparks per hit.
 
 ### 5.5 Berserker — Fury / Executioner (Dwarf)
 

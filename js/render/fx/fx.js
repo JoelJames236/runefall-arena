@@ -21,6 +21,8 @@ import { FlashLights } from './lights.js';
 import { SCHOOLS, HOSTILE, school as pal, schoolId } from './palette.js';
 
 const TAU = Math.PI * 2, R = Math.random;
+// halfway between a school's hot core and its glow (flames, embers: the core alone washes out to white)
+export const warm = S => { const a = S.core, b = S.glow; return ((((a >> 16) & 255) + ((b >> 16) & 255)) >> 1) << 16 | ((((a >> 8) & 255) + ((b >> 8) & 255)) >> 1) << 8 | (((a & 255) + (b & 255)) >> 1); };
 const QUALITY = { low: 0.45, medium: 0.75, high: 1 };
 export const POOLS = { additive: 6000, additiveHeld: 160, alpha: 2000, alphaHeld: 32, decals: 48 };
 
@@ -33,6 +35,7 @@ class FxPass extends Pass {
 class Sprite {
   constructor(fx, pool, slot) { this.fx = fx; this.pool = pool; this.slot = slot; this.live = slot >= 0; this.obj = null; this.ox = this.oy = this.oz = 0; }
   set(x, y, z) { if (this.live) this.pool.moveHeld(this.slot, x, y, z); return this; }
+  size(s) { if (this.live) this.pool.sizeHeld(this.slot, s); return this; }
   follow(obj, ox = 0, oy = 0, oz = 0) { this.obj = obj; this.ox = ox; this.oy = oy; this.oz = oz; if (obj && this.live) this.fx.addFollower(this); return this; }
   end() { if (!this.live) return; this.live = false; this.pool.release(this.slot); this.fx.removeFollower(this); }
 }
@@ -41,6 +44,10 @@ class Slot {
   constructor(ref) { this.ref = ref; }
   end(fade) { const r = this.ref; if (r) { r.pool.end(r.i, r.gen, fade); this.ref = null; } }
   set(x, y, z) { const r = this.ref; if (r && r.pool.gen[r.i] === r.gen) { const m = r.pool.M, o = r.i * 16; m[o + 12] = x; m[o + 13] = y; m[o + 14] = z; r.pool.markDirty(r.i); } return this; }
+  // the whole transform: position, the primitive's up axis (nx, ny, nz), a turn about it, scale (sy: a cylinder's /
+  // cone's / plate's height; sx = sz: a decal's radius — mesh FX keep 1, their size is animated in the shader)
+  orient(x, y, z, nx, ny, nz, yaw = 0, sy = 1, sx = 1) { const r = this.ref; if (r && r.pool.gen[r.i] === r.gen) r.pool.setTransform(r.i, x, y, z, sx, sy, sx, nx, ny, nz, yaw); return this; }
+  get alive() { const r = this.ref; return !!r && r.pool.gen[r.i] === r.gen && (r.pool.persist[r.i] === 1 || r.pool.death[r.i] > r.pool.time); }
 }
 class Group { constructor(parts) { this.parts = parts; } end(fade) { for (const p of this.parts) p && p.end(fade); } }
 
@@ -72,9 +79,11 @@ export class FX {
     this.cpu = new Float32Array(120); this.cpuN = 0; this.spawnMs = 0; this.lastDraws = 0; this.lastRenderMs = 0;
     this.precompile();
     // time the building blocks (event-time CPU, reported with the per-frame update in stats())
-    for (const k of ['burst', 'muzzle', 'meleeHit', 'crit', 'ring', 'shell', 'flashSphere', 'pillar', 'cone', 'disc', 'beam', 'chain', 'decal', 'castCircle', 'telegraph', 'glow', 'icon', 'stun', 'healLand', 'smoke', 'fire', 'swing']) {
+    // (nested calls count once: only the outermost one adds its time; SpellFX wraps its handlers the same way)
+    this._d = 0; this._t0 = 0;
+    for (const k of ['burst', 'muzzle', 'meleeHit', 'crit', 'ring', 'shell', 'flashSphere', 'pillar', 'cone', 'disc', 'plate', 'beam', 'chain', 'decal', 'castCircle', 'telegraph', 'glow', 'icon', 'stun', 'healLand', 'smoke', 'fire', 'swing']) {
       const f = this[k].bind(this);
-      this[k] = (a, b, c, d, e, g, h, i) => { const t = performance.now(); const r = f(a, b, c, d, e, g, h, i); this.spawnMs += performance.now() - t; return r; };
+      this[k] = (a, b, c, d, e, g, h, i) => { this.cpuBegin(); const r = f(a, b, c, d, e, g, h, i); this.cpuEnd(); return r; };
     }
   }
 
@@ -102,6 +111,8 @@ export class FX {
   }
 
   setQuality(q) { this.q = QUALITY[q] ?? 1; this.soft = q !== 'low'; }
+  cpuBegin() { if (this._d++ === 0) this._t0 = performance.now(); }
+  cpuEnd() { if (this._d > 0 && --this._d === 0) this.spawnMs += performance.now() - this._t0; }
   n(k) { return Math.max(1, Math.round(k * this.q)); }
 
   // ------------------------------------------------------------------ per frame
@@ -109,6 +120,7 @@ export class FX {
     const t0 = performance.now();
     this.time += dt;
     const T = this.time;
+    this._d = 0; // a handler that threw left the nesting count up
     this.U.uTime.value = T;
     for (let i = this.tasks.length - 1; i >= 0; i--) { const k = this.tasks[i]; if (T > k.until || k.fn(T, dt) === false) { this.tasks[i] = this.tasks[this.tasks.length - 1]; this.tasks.pop(); } }
     if (this.demoLoop && T >= this.demoLoop.next) { this.demoLoop.next = T + this.demoLoop.every; this.demoLoop.fn(); }
@@ -150,10 +162,14 @@ export class FX {
   addFollower(s) { if (!this.followers.includes(s)) this.followers.push(s); }
   removeFollower(s) { const i = this.followers.indexOf(s); if (i >= 0) { this.followers[i] = this.followers[this.followers.length - 1]; this.followers.pop(); } }
   task(dur, fn) { this.tasks.push({ until: this.time + dur, fn }); }
+  // run fn once, `delay` s from now (cleared with the match like every task)
+  after(delay, fn) { const at = this.time + Math.max(0, delay); this.tasks.push({ until: at + 10, fn: T => { if (T < at) return true; fn(); return false; } }); }
 
   // ------------------------------------------------------------------ low level
   spec() { const P = this.P; P.vx = P.vy = P.vz = 0; P.gravity = P.drag = P.rot = P.spin = 0; P.fps = 0; P.mode = 0; P.stretch = 0; P.intensity = 1; P.delay = 0; P.mid = 0.4; P.a0 = 1; P.a1 = 0.8; P.a2 = 0; return P; }
   colors(P, school, o) { const S = pal(school); P.c0 = o?.core ?? S.core; P.c1 = o?.glow ?? S.glow; P.c2 = o?.dark ?? S.dark; return S; }
+  // flames / embers: start between core and glow (the core alone washes out to white on a bright floor)
+  warmColors(P, school) { const S = pal(school); P.c0 = warm(S); P.c1 = S.glow; P.c2 = S.dark; return S; }
   lin(hex, c = this.c1) { return c.setHex(hex); } // sRGB hex → linear colour (THREE.ColorManagement)
   flash(x, y, z, color, peak = 30, dur = 0.3, range = 14) { this.lights.flash(x, y, z, color, peak, dur, range); }
 
@@ -200,7 +216,7 @@ export class FX {
       P.vy = (o.rise ?? 1.4) * (0.7 + 0.5 * R()); P.drag = 1.2;
       P.life = (o.life ?? 0.8) * (0.7 + 0.6 * R()); P.size0 = (o.size ?? 0.7) * (0.8 + 0.4 * R()); P.size1 = P.size0 * 0.55;
       P.cell = CELL.fire; P.fps = 18 + R() * 6; P.mode = MODE.upright;
-      P.c0 = S.core; P.c1 = S.glow; P.c2 = S.dark; P.a0 = 1; P.a1 = 0.85; P.a2 = 0; P.mid = 0.35; P.intensity = 1.6;
+      P.c0 = warm(S); P.c1 = S.glow; P.c2 = S.dark; P.a0 = 1; P.a1 = 0.85; P.a2 = 0; P.mid = 0.35; P.intensity = o.intensity ?? 1.3;
       P.delay = R() * 0.1;
       this.add.emit(P);
     }
@@ -225,7 +241,8 @@ export class FX {
   // melee contact: sparks + a weapon-coloured arc; blood on flesh, bone dust on undead, wisps on spirits (06 §4)
   meleeHit(x, y, z, o = {}) {
     const crit = !!o.crit, S = pal(o.school);
-    this.burst(x, y, z, { school: 'physical', core: 0xffffff, glow: 0xffe0b0, dark: 0x806040, n: crit ? 26 : 10, speed: 7, life: 0.3, size: 0.07, cell: 'spark', mode: MODE.stretch, stretch: 0.03, gravity: 9, drag: 2, intensity: 1.8 });
+    this.burst(x, y, z, { school: 'physical', core: 0xffffff, glow: 0xffe0b0, dark: 0x806040, n: crit ? 26 : 12, speed: 7, life: 0.3, size: 0.09, cell: 'spark', mode: MODE.stretch, stretch: 0.035, gravity: 9, drag: 2, intensity: 1.9 });
+    { const P = this.spec(); P.x = x; P.y = y; P.z = z; P.life = 0.12; P.size0 = crit ? 0.9 : 0.6; P.size1 = P.size0 * 1.6; P.cell = CELL.soft_dot; P.c0 = P.c1 = P.c2 = S.glow; P.a0 = 0.9; P.a1 = 0.5; P.a2 = 0; P.mid = 0.3; P.intensity = 1.5; this.add.emit(P); }
     const body = o.body || 'flesh';
     if (body === 'flesh') this.burst(x, y, z, { alpha: true, core: 0xc81a10, glow: 0x8a0a08, dark: 0x3a0404, n: crit ? 12 : 5, speed: 3, up: 1, life: 0.6, size: 0.12, shrink: 0.6, cell: 'blood_drop', gravity: 12, drag: 0.6 });
     else if (body === 'undead') this.burst(x, y, z, { alpha: true, core: 0xe8e0c8, glow: 0xb8b098, dark: 0x6a6450, n: crit ? 12 : 6, speed: 3, life: 0.6, size: 0.16, shrink: 0.5, cell: 'bone_shard_2', gravity: 10, drag: 1, spin: 8 });
@@ -237,21 +254,21 @@ export class FX {
       const N = 9, c = this.lin(S.glow), cx = Math.cos(yaw), sx = Math.sin(yaw);
       for (let k = 0; k < N; k++) {
         const a = (k / (N - 1) - 0.5) * 2.1, ca = Math.cos(a), sa = Math.sin(a);
-        const lx = sa * rad, ly = Math.sin(a) * Math.sin(tilt) * rad * 0.5, lz = (ca - 0.6) * rad;
+        const lx = sa * rad, ly = Math.sin(a) * Math.sin(tilt) * rad * 0.5, lz = -(ca - 0.6) * rad - 0.12; // bulges toward the attacker
         const px = x + lx * cx + lz * sx, py = y + ly, pz = z - lx * sx + lz * cx;
         // d/da of the point above: the arc's tangent
-        const tx = ca * cx - sa * sx, ty = ca * Math.sin(tilt) * 0.5, tz = -ca * sx - sa * cx;
-        this.ribbons.face(i, k, px, py, pz, tx, ty, tz, (crit ? 0.1 : 0.07) * Math.sin((k / (N - 1)) * Math.PI), k / (N - 1), c.r, c.g, c.b, 0.9);
+        const tx = ca * cx + sa * sx, ty = ca * Math.sin(tilt) * 0.5, tz = -ca * sx + sa * cx;
+        this.ribbons.face(i, k, px, py, pz, tx, ty, tz, (crit ? 0.2 : 0.14) * Math.sin((k / (N - 1)) * Math.PI), k / (N - 1), c.r, c.g, c.b, 1);
       }
       this.ribbons.pad(i, N);
-      this.ribbons.header(i, this.time, crit ? 0.22 : 0.16, PROFILE.soft, 0, 0, 1, crit ? 0.18 : 0.13);
+      this.ribbons.header(i, this.time, crit ? 0.26 : 0.2, PROFILE.soft, 0, 0, 1, crit ? 0.2 : 0.16);
     }
     if (crit) this.crit(x, y, z);
   }
   // crit: white-gold shockwave ring + sphere flash + 1 light, 0.18 s (06 §4)
   crit(x, y, z) {
-    this.ring(x, y, z, { core: 0xfff4d0, r0: 0.25, r1: 1.7, dur: 0.18, thickness: 0.18, alpha: 0.9, faceCamera: true });
-    this.flashSphere(x, y, z, { color: 0xffe8a0, r0: 0.2, r1: 1.0, dur: 0.18, alpha: 0.5 });
+    this.ring(x, y, z, { core: 0xfff4d0, r0: 0.2, r1: 1.25, dur: 0.18, thickness: 0.12, alpha: 0.85, faceCamera: true });
+    this.flashSphere(x, y, z, { color: 0xffe8a0, r0: 0.15, r1: 0.7, dur: 0.16, alpha: 0.45 });
     this.flash(x, y, z, 0xffe0a0, 25, 0.18);
   }
   // mesh ring (shockwave). o: { school / core (hex), r0, r1, dur, thickness, alpha, nx, ny, nz | faceCamera, cell, spin, repeat, scroll, dissolve }
@@ -273,10 +290,21 @@ export class FX {
       flags: (o.dissolve ?? true) ? FLAG.dissolve : 0, follow: o.follow, oy: o.oy ?? 1.0 }, this.time);
     return new Slot(r);
   }
-  // quick sphere flash (impacts): not a buff, may be brighter than a shell
+  // quick flash at an impact: a soft glow sprite swelling and fading (a fresnel sphere read as a bubble; this reads as
+  // light from every side). o: { school / color, r0, r1 (radius, m), dur, alpha }
   flashSphere(x, y, z, o = {}) {
-    const r = this.mesh.spawn('shell', { x, y, z, r0: o.r0 ?? 0.2, r1: Math.min(o.r1 ?? 1.2, 4), dur: o.dur ?? 0.22, fadeOut: o.dur ?? 0.22,
-      color: this.lin(o.color ?? pal(o.school).glow), alpha: o.alpha ?? 0.5, param: 1.2, cell: -1 }, this.time);
+    const P = this.spec(), c = o.color ?? pal(o.school).glow, a = Math.min(1, (o.alpha ?? 0.5) * 1.5);
+    P.x = x; P.y = y; P.z = z; P.life = o.dur ?? 0.22; P.size0 = (o.r0 ?? 0.2) * 2.6; P.size1 = Math.min(o.r1 ?? 1.2, 4) * 2.6;
+    P.cell = CELL.soft_dot; P.c0 = P.c1 = P.c2 = c; P.a0 = a; P.a1 = a * 0.55; P.a2 = 0; P.mid = 0.3; P.intensity = 1.5;
+    this.add.emit(P);
+    return null;
+  }
+  // curved plate in front of a body (Iron Bulwark's shield wall): a cylinder segment facing +Z of its yaw, rivets along
+  // the rim. o: { school / color, r (radius, m), h (height), y0, yaw, dur (0 = until ended), alpha, cell, scroll, fadeIn, fadeOut }
+  plate(x, y, z, o = {}) {
+    const r = this.mesh.spawn('plate', { x, y, z, sy: o.h ?? 1.6, r0: o.r ?? 0.9, r1: o.r ?? 0.9, dur: o.dur ?? 0, fadeIn: o.fadeIn ?? 0.15, fadeOut: o.fadeOut ?? 0.3, yaw: o.yaw || 0,
+      color: this.lin(o.color ?? pal(o.school).glow), alpha: Math.min(o.alpha ?? 0.28, 0.4), param: o.fresnel ?? 1.6, flags: FLAG.xz | (o.dissolve ? FLAG.dissolve : 0),
+      cell: o.cell !== undefined ? CELL[o.cell] ?? o.cell : CELL.noise, repeat: o.repeat ?? 2, scroll: o.scroll ?? 0.08 }, this.time);
     return new Slot(r);
   }
   // pillar of light (cylinder). o: { school / color, r, h, dur, alpha, cell, scroll, follow }
@@ -375,6 +403,9 @@ export class FX {
       end: () => { core.end(); halo.end(); },
     };
   }
+  // a persistent sprite from spec P (the pool's held block; P.life is set for you): .set() moves it, .size() resizes it,
+  // .follow(obj, ox, oy, oz) keeps it on an object, .end() frees the slot. A full held block returns a dead sprite (no-op).
+  sprite(P, alpha = false) { const pool = alpha ? this.alphaPool : this.add; return new Sprite(this, pool, pool.hold(P)); }
   // overhead icon (☠ ⚑ ⚖ sigils, 06 §6): a held sprite at head height, following a body. o: { school / color, size, oy }
   icon(cellId, follow, o = {}) {
     const S = pal(o.school ?? 'holy'), P = this.spec();
@@ -387,8 +418,8 @@ export class FX {
   stun(follow, o = {}) {
     const parts = [];
     for (let k = 0; k < 3; k++) {
-      const P = this.spec(); P.mode = MODE.orbit; P.vx = o.r ?? 0.28; P.vy = o.speed ?? 2.5; P.vz = 0.03; P.rot = k / 3 * TAU;
-      P.size0 = P.size1 = o.size ?? 0.16; P.cell = CELL.star; P.c0 = P.c1 = P.c2 = 0xffd84a; P.a0 = P.a1 = P.a2 = 1; P.intensity = 1.8;
+      const P = this.spec(); P.mode = MODE.orbit; P.vx = o.r ?? 0.3; P.vy = o.speed ?? 2.5; P.vz = 0.03; P.rot = k / 3 * TAU;
+      P.size0 = P.size1 = o.size ?? 0.22; P.cell = CELL.star; P.c0 = P.c1 = P.c2 = 0xffd84a; P.a0 = P.a1 = P.a2 = 1; P.intensity = 1.8;
       const s = new Sprite(this, this.add, this.add.hold(P));
       if (follow && follow.isObject3D) s.follow(follow, 0, o.oy ?? 2.15, 0); else if (follow) s.set(follow.x, follow.y + (o.oy ?? 2.15), follow.z);
       parts.push(s);

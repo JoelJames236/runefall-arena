@@ -29,6 +29,16 @@ correctly; war axe + orcish shield sit in the hands. A 2v2 with two generated or
 
 About **115 credits per spec**, about **2,300 credits** for all 20.
 
+> **Superseded by the remodel (2026-11-28, `docs/remodel/`).** The live champions are now the **assembled v2
+> models** (`assets/models/champions/v2/<key>.glb`, default since 4a98e59; `?v2=0` shows the first-generation
+> models above): T-pose body → retopology 11,000 → UE5 rig → `node tools/build-champion.mjs <key>` (fit-sockets with
+> the key's hand corrections in `champions.json` `adjust` → assemble-champion merges the items of
+> `assets/models/items/` into the skin on socket joints, LOD1 + shadow proxy → glb-compress: KTX2 + meshopt), one draw
+> per champion, 1.4–2.2 MB. Weapons, shields, tomes and staffs are no longer code-built for these models (the
+> "What stays in code" table below describes the first generation); the hunters' bow string / arrow and gun recoil
+> are procedural (`js/render/bow.js`, `gun.js`). Animations: Tripo AI-animation clips on one animation master,
+> picked per clip and played through `assets/models/anims/manifest.json` (`docs/ATTACK_ANIMATIONS.md`, `05`).
+
 ## What stays in code (not part of the generated model)
 
 | System | Where | Why it stays |

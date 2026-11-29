@@ -40,6 +40,9 @@ What was wrong with how combat felt, what was changed, and where the knobs are.
 - Spell queue covers the end of a cast as well as the global cooldown (`QUEUE_WINDOW` = 0.5 s).
 - "Moving" means moving on your own input; being pushed no longer breaks a cast.
 - Instant ability strikes connect ~0.07 s after the press (`STRIKE_LEAD`) instead of after their full wind-up.
+  Since R1 (2026-11-28) the instant *melee* abilities work the other way round, like a swing: their effect lands
+  `meleeHitT` after the press (0.16–0.20 s) and their clip is timed to strike then, so number, sound and hit-stop
+  come with the blow (`strikeDelay` / `landStrike` in `js/sim/sim.js`, docs/remodel/05-animations.md §6).
 - Projectiles leave the weapon tip / casting hand and merge into their flight path (`VFX.syncProjectiles`).
 
 **Feedback**
@@ -61,6 +64,7 @@ What was wrong with how combat felt, what was changed, and where the knobs are.
 | `FACE_ARC` | `js/sim/sim.js` | half-angle of the melee arc |
 | `QUEUE_WINDOW`, `MOVE_QUEUE` | `js/sim/sim.js` | spell queue before GCD / cast end; wait-to-stop for casts |
 | `IMPACT`, `STRIKE_LEAD` | `js/render/heroes.js` | impact time of each attack clip; lead of instant strikes |
+| `SIM_FLAGS.R1`, `strikeDelay` | `js/sim/sim.js` | instant melee abilities land `meleeHitT` after the press (`false` or `?r1=0`: at once) |
 | hit-stop / flash strengths | `World.onHit` in `js/render/world.js` | weight of a hit |
 
 ## Second pass: eight follow-ups
@@ -129,5 +133,8 @@ ranged autos homed in. Now they are aimed.
 - Projectiles other than Arcane Comet home on their target and pass through pillars visually (line of sight is
   checked when the cast ends).
 - Pets and summons still deal their damage at the start of their attack animation.
-- Melee ability damage is still instant (the animation was moved to it, not the other way round).
+- Melee ability damage is no longer instant (R1, 2026-11-28: it lands with the blow). Still open there: a basic
+  swing that starts inside an ability's wind-up replaces its clip (and the previous blow's hit-stop can freeze the
+  next wind-up), and the press sounds / `vfx.js` bursts that are impacts still play at the press — the `ab` event
+  now carries `hit` (s until the blow) for them.
 - No per-ability sound for most of the newer specs' strikes beyond the shared melee / spell impacts.

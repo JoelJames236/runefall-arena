@@ -297,6 +297,8 @@ function metaOf(id, e) {
     ground: e.ground ?? null, // lying / kneeling clips: lift (m on a 1.95 m champion) or false; null = measured on the champion
     dropY: 0, // the height change an in-place one-shot keeps (m, on the source skeleton): set at load
     bow: e.bow ?? null, // 'drawn': the clip holds an arrow drawn from its first frame (bw_idle); 'rest': never (bow.js)
+    aim: e.aim ?? null, // aimfix.js: true / 'relic' (the item / the left hand's relic points at the target at the marker), false: never; null = the stance's default
+    twoHand: e.twoHand ?? null, // aimfix.js: false = the weapon isn't moved into the left hand's reach in this clip
     mirror: !!e.mirror, // the take is played mirrored left ↔ right (mirrorData: the AI swapped the arms)
     gun: e.gun ?? null, // 'aimed' (stock on the shoulder throughout) / 'shot' (from `shoulder` to `lower`) / 'hip' / 'rest' (gun.js; rf_* clips default to 'shot' with a release)
   };

@@ -163,6 +163,9 @@ export class VFX {
     this.smoke = new Pool(scene, 1200, smokeTex(), THREE.NormalBlending, 9);
     this.effects = [];
     this.shotFlash = []; // ranged flashes waiting for a drawn bow / shouldered gun to fire (heroes.js shotPending)
+    // the new effect system (fx/spells.js SpellFX, set by World): every event, projectile, zone, cast and buff it owns
+    // (its class modules, docs/remodel/06 §5) is skipped here; this VFX keeps drawing the rest until Phase 6 is done
+    this.owner = null;
     this.projMeshes = new Map();
     this.zoneMeshes = new Map();
     this.buffFx = new Map();   // fighter id -> Map(key -> object)
@@ -317,6 +320,7 @@ export class VFX {
     const seen = new Set();
     for (const sp of list) {
       let p = sp;
+      if (this.owner && this.owner.ownsProjectile(sp)) continue;
       seen.add(p.id);
       let m = this.projMeshes.get(p.id);
       const fresh = !m;
@@ -399,6 +403,7 @@ export class VFX {
   syncZones(list, dt, myTeam = 0, fighters = []) {
     const seen = new Set();
     for (const z of list) {
+      if (this.owner && this.owner.ownsZone(z)) continue;
       seen.add(z.id);
       let m = this.zoneMeshes.get(z.id);
       const hostile = fighters[z.owner] ? fighters[z.owner].team !== myTeam : false;
@@ -519,6 +524,7 @@ export class VFX {
     const seen = new Set();
     for (const f of fighters) {
       const ch = chars[f.id]; if (!ch || !f.cast || !f.alive) continue;
+      if (this.owner && this.owner.ownsCast(f)) continue;
       seen.add(f.id);
       const school = schoolOf(f);
       const col = CAST_SCHOOL_COLOR[school] || 0xffffff;
@@ -558,6 +564,7 @@ export class VFX {
       const want = new Set();
       const pos = ch.root.position;
       for (const b of (f.alive ? f.buffs : [])) {
+        if (this.owner && this.owner.ownsBuff(b, f, fighters)) continue;
         let key = null;
         if (b.type === 'absorb') key = b.fx || 'absorb';
         else if (b.type === 'dr' && (b.fx === 'holy_shield' || b.fx === 'guardians_resolve')) key = b.fx; // Paladin
@@ -731,6 +738,7 @@ export class VFX {
   // ---------------------------------------------------------------- event-driven impacts
   // ctx: { fighters (view), chars, focus(id) -> Vector3 }
   onEvent(ev, ctx) {
+    if (this.owner && this.owner.ownsEvent(ev, ctx)) return;
     const F = ctx.fighters;
     const at = id => F[id] ? new THREE.Vector3(F[id].x, F[id].y, F[id].z) : new THREE.Vector3();
     const handPos = id => ctx.focus(id);
@@ -750,6 +758,7 @@ export class VFX {
       case 'fizzle': this.burst(ev.x, ev.y, ev.z, 0x888888, 10, 2, 0.4, 0.3); this.smokeBurst(ev.x, ev.y, ev.z, 0x444444, 4, 1, 0.6, 0.5, 0.3); break;
       case 'dmg': {
         const P = at(ev.id);
+        if (!ev.dot && !ev.tick) this.blowFx(ev, P);
         const meleeAb = ev.ab === 'auto' ? !!ev.melee : ['viper_strike', 'rending_blow', 'crippling_slash', 'gutting_edge', 'steel_tempest', 'skull_crack', 'shield_slam', 'rending_axes', 'headtaker', 'skullsplitter', 'ground_breaker', 'envenom', 'crippling_poison', 'execute', 'bladestorm', 'stormstrike', 'lava_lash', 'holy_strike', 'pal_shield_slam', 'rake', 'shred', 'ferocious_bite', 'maul', 'thrash', 'rime_strike', 'glacier_cleave', 'crimson_strike', 'reaping_strike'].includes(ev.ab);
         if (meleeAb) {
           this.burst(P.x, P.y + 1.2, P.z, [0xff3a2a, 0xffe0c0], ev.crit || ev.big ? 26 : 10, 5, 0.35, 0.28, { gravity: 9 });
@@ -794,6 +803,20 @@ export class VFX {
       case 'cleanse': { const P = at(ev.id); this.burst(P.x, P.y + 1, P.z, [0xffffff, 0xfff6c0], 20, 3, 0.6, 0.3, { up: 1 }); break; }
       case 'immune': { const P = at(ev.id); this.sphereFlash(P.x, P.y + 1.1, P.z, 0xffffff, 1, 1.6, 0.3, 0.3); break; }
       case 'fx': this.namedFx(ev, ctx, at); break;
+    }
+  }
+
+  // the impact of a melee ability, at its blow (R1: the dmg event comes when the strike lands; a missed strike draws none)
+  blowFx(ev, T) {
+    switch (ev.ab) {
+      case 'skull_crack': this.burst(T.x, T.y + 1.9, T.z, [0xffd27a, 0xffffff], 30, 5, 0.4, 0.4); this.sphereFlash(T.x, T.y + 1.9, T.z, 0xffd27a, 0.2, 1.0, 0.25); break;
+      case 'shield_slam': this.burst(T.x, T.y + 1.4, T.z, [0x9ec0ff, 0xffffff], 30, 6, 0.4, 0.4); this.sphereFlash(T.x, T.y + 1.4, T.z, 0x9ec0ff, 0.3, 1.4, 0.25); break;
+      case 'holy_strike': case 'pal_shield_slam': {
+        const blue = ev.ab === 'pal_shield_slam';
+        this.burst(T.x, T.y + 1.3, T.z, [blue ? 0xcfe0ff : 0xffe680, 0xffffff], 34, 6, 0.45, 0.42, { drag: 2 });
+        this.sphereFlash(T.x, T.y + 1.3, T.z, blue ? 0xcfe0ff : 0xffe680, 0.3, 1.6, 0.28, 0.55);
+        this.lightRays(T.x, T.y, T.z, 0xfff0a0, 2, 3.5, 0.4); this.flash(T.x, T.y + 1.3, T.z, 0xffe070, 30, 0.3);
+        break; }
     }
   }
 
@@ -878,10 +901,8 @@ export class VFX {
       case 'mana_ward': this.sphereFlash(P.x, P.y + 1.1, P.z, 0x6aa8ff, 0.5, 1.6, 0.4); this.ringBurst(P.x, P.y + 1, P.z, 0x9ac8ff, 24, 4, 0.5, 0.35); break;
       case 'arcane_comet': this.burst(hp.x, hp.y, hp.z, [0xc07aff, 0xffffff], 40, 6, 0.6, 0.6); this.flash(hp.x, hp.y, hp.z, 0xc07aff, 40, 0.4); this.groundRing(P.x, P.z, 0xc07aff, 0.5, 4, 0.5); break;
       case 'frost_lance': this.burst(hp.x, hp.y, hp.z, 0x8fd8ff, 14, 3, 0.35, 0.35); break;
-      case 'skull_crack': if (T) { this.burst(T.x, T.y + 1.9, T.z, [0xffd27a, 0xffffff], 30, 5, 0.4, 0.4); this.sphereFlash(T.x, T.y + 1.9, T.z, 0xffd27a, 0.2, 1.0, 0.25); } break;
       case 'death_mark': if (T) { this.pillar(T.x, T.z, 0xff2a4a, 6, 0.9, 0.6); this.burst(T.x, T.y + 1.5, T.z, [0xff2a4a, 0x3a0010], 40, 4, 0.7, 0.5); this.smokeBurst(T.x, T.y + 1, T.z, 0x2a0010, 12, 2, 1.0, 1.0, 0.6); } break;
       case 'iron_bulwark': this.ringBurst(P.x, P.y + 1, P.z, 0xe8f0ff, 30, 5, 0.5, 0.4); this.flash(P.x, P.y + 1.5, P.z, 0xc8d8ff, 30, 0.4); this.groundRing(P.x, P.z, 0xc8d8ff, 0.5, 3, 0.4); break;
-      case 'shield_slam': if (T) { this.burst(T.x, T.y + 1.4, T.z, [0x9ec0ff, 0xffffff], 30, 6, 0.4, 0.4); this.sphereFlash(T.x, T.y + 1.4, T.z, 0x9ec0ff, 0.3, 1.4, 0.25); } break;
       case 'steel_tempest': this.groundRing(P.x, P.z, 0xffe0a0, 1, 7, 0.5); this.smokeBurst(P.x, 0.3, P.z, 0x8a7a60, 14, 4, 0.8, 1.2, 0.4); break;
       case 'sacred_bolt': this.burst(hp.x, hp.y, hp.z, 0xffe070, 16, 3, 0.4, 0.35); break;
       case 'mend': {
@@ -900,12 +921,6 @@ export class VFX {
       case 'bull_rush': this.burst(P.x, 0.3, P.z, 0xc9a070, 20, 3, 0.5, 0.5, { flat: true }); break;
       case 'fade': break;
       // ---- Paladin
-      case 'holy_strike': case 'pal_shield_slam': if (T) {
-        const blue = ev.ab === 'pal_shield_slam';
-        this.burst(T.x, T.y + 1.3, T.z, [blue ? 0xcfe0ff : 0xffe680, 0xffffff], 34, 6, 0.45, 0.42, { drag: 2 });
-        this.sphereFlash(T.x, T.y + 1.3, T.z, blue ? 0xcfe0ff : 0xffe680, 0.3, 1.6, 0.28, 0.55);
-        this.lightRays(T.x, T.y, T.z, 0xfff0a0, 2, 3.5, 0.4); this.flash(T.x, T.y + 1.3, T.z, 0xffe070, 30, 0.3);
-      } break;
       case 'judgment': case 'hammer_of_light': case 'sentinels_shield': this.burst(hp.x, hp.y, hp.z, [0xffe680, 0xffffff], 18, 3, 0.35, 0.35); this.flash(hp.x, hp.y, hp.z, 0xffe070, 18, 0.25); break;
       case 'divine_shield': this.sphereFlash(P.x, P.y + 1.1, P.z, 0xfff0a0, 0.6, 2.2, 0.5, 0.6); this.ringBurst(P.x, P.y + 1.1, P.z, 0xfff6c0, 40, 5, 0.6, 0.4); this.lightRays(P.x, 0, P.z, 0xfff6c0, 5, 7, 0.7); this.flash(P.x, P.y + 1.5, P.z, 0xfff0a0, 70, 0.6); break;
       case 'holy_shield': this.ringBurst(P.x, P.y + 1.1, P.z, 0xfff6c0, 30, 4, 0.5, 0.35); this.sphereFlash(P.x, P.y + 1.1, P.z, 0xffe680, 0.4, 1.5, 0.35, 0.4); this.spiral(P.x, 0.1, P.z, 0xffe680, 30, 0.9, 2.6, 0.9, 0.3); break;

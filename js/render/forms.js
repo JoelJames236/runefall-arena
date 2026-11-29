@@ -507,7 +507,7 @@ export class FormController {
     if (!e) return;
     if (e === 'pounce') e = F.abilities.wild_pounce;
     if (e === 'rush') { this.rushT = 0.4; return; }
-    if (typeof e === 'string') { this.startAct(e, { ability: true }); return; }
+    if (typeof e === 'string') { this.startAct(e, { ability: true, hitAt }); return; } // hitAt: an R1 strike (world.js)
     if (e.cast) {
       // a sequence: already running → this is its release (Regrowth's cast ends), or a repeat (the pounce's dash event)
       if (this.act && this.act.release === e.release) { if (!this.act.land) this.startAct(e.release, { ability: true }); return; }
@@ -556,8 +556,9 @@ export class FormController {
     a.loop = o.loop ?? !!(clip ? clip.meta.loop : mo.loop); a.hold = !!(mo && mo.hold);
     a.m = o.m ?? (mo && mo.m) ?? 1; a.k = 1; a.t = 0; a.w = 0;
     a.next = o.next || null; a.release = o.release || null; a.land = !!o.land;
-    // timing (05 §6): a basic attack's strike lands on hitAt (the wind-up played at S / hitAt); an ability strikes
-    // ABILITY_LEAD s after the press (it starts part-way into its wind-up); anything else plays from its start
+    // timing (05 §6): a basic attack's strike lands on hitAt (the wind-up played at S / hitAt), so does an instant melee
+    // ability under R1 (sim.js strikeDelay); any other ability strikes ABILITY_LEAD s after the press (it starts
+    // part-way into its wind-up); anything else plays from its start
     a.rs = 1; a.v = 0;
     if (o.hitAt > 0 && S > 0) a.rs = clamp(S / o.hitAt, 0.4, 2.5);
     else if (o.ability && S > ABILITY_LEAD && !(mo && mo.noLead)) a.v = S - ABILITY_LEAD;

@@ -20,6 +20,7 @@ import { preloadCreatures } from './creatures.js';
 import { loadAttackAnims, ANIM_CLIPS, RAW_CLIPS, ATTACK_ANIMS, animSource, loadManifest, MANIFEST, MANIFEST_CLIPS, MANIFEST_RAW, clipMeta, clipSource, attacksFor, idleFor, resolveClip, abilityEntry, setOf, setIsOn, clipOn } from './attack-anims.js';
 import { BowRig, bowEvents } from './bow.js';
 import { GunAim, gunEvents } from './gun.js';
+import { AimFix } from './aimfix.js';
 export { ANIM_CLIPS }; // for the test harness (cut times)
 import { validSpec } from '../data/classes.js';
 
@@ -147,6 +148,11 @@ const IMPACT = { Sword_Regular_A: 0.25, Sword_Regular_B: 0.27, Sword_Regular_C: 
 const STRIKE_LEAD = 0.07; // s between pressing an instant strike and its animation connecting
 const RUN_RATE_MAX = 1.7; // highest playback rate of a manifest run clip (stride-matched below it)
 const RANGED_LEAD = 0.14; // s from a ranged basic attack (the bolt leaves at once) to the release of its Tripo motion
+// R1 (05 §6: an instant melee ability's blow lands hitAt after the press): queue — a basic swing pressed while such an
+// ability's clip is before its strike waits for that strike and then plays timed to its own blow (the sim is unchanged);
+// stopGuard — a hit-stop never freezes a wind-up that is timed to a strike still to come (a new timed action ends the
+// previous blow's hit-stop; a blow's hit-stop is ignored more than 0.04 s before the playing action's own strike)
+export const R1_PLAY = { queue: true, stopGuard: true };
 
 const LOWER_ROOTS = ['pelvis', 'thigh_l', 'thigh_r', 'calf_l', 'calf_r', 'foot_l', 'foot_r', 'ball_l', 'ball_r', 'root'];
 
@@ -685,6 +691,7 @@ export class Character {
     if (this.assembled) this.bow = BowRig.from(this); // a rigged bow in the skin: string, limbs and arrow follow the draw (bow.js)
     this.setupIK(merged);
     if (this.assembled) this.gun = GunAim.from(this); // a gun in the skin (the Sharpshooter's blunderbuss): shouldered and fired (gun.js; reads the IK's grip2)
+    if (this.assembled) this.fix = AimFix.from(this); // the correction layer over the AI clips (aimfix.js: aim, two-hand grip, carries, look-at, cast strain)
     // class armor, fitted to this body in the same rest pose
     this.armor = (look.noArmor || champ) ? null : equipArmor(this, cls, makeMaterials(TEX), spec);
     rest.stop(); this.mixer0.uncacheRoot(body); this.mixer0 = null;
@@ -891,10 +898,12 @@ export class Character {
     for (const S of this.layerSaved) S.q.copy(S.node.quaternion); // the animation's own values (restored before the next mixer update)
     if (this.wristLock) this.wristLock.node.quaternion.slerp(this.wristLock.rest, HAND_LAYER.wristLock);
     if (this.gripTurn?.length) this.turnGrips(dt);
+    if (this.fix) this.fix.hand(dt); // two-handers: the run carry, the weapon moved into the left hand's reach (aimfix.js)
     if (this.ik) this.armIK(dt);
     if (this.shieldUp) this.uprightShield();
     if (this.bow && !late) this.bow.update(dt); // a still pose (viewer): string → the right hand's nock, limbs, arrow (bow.js)
     if (this.gun && !late) this.gun.update(dt); // a still pose (viewer): an rf clip's stock on the shoulder (gun.js)
+    if (this.fix && !late) this.fix.update(dt); // a still pose (viewer, tools): the aim / upright corrections (aimfix.js)
     const bt = Math.max(1e-3, HAND_LAYER.blend), q = _hq, r = _hr, a = _ha;
     for (const h of this.hands || []) {
       const P = h.pose && HAND_POSES[h.pose];
@@ -1184,9 +1193,9 @@ export class Character {
     this.loco.a = this.action(lead, 'upper'); // (its time: the IK's markers, bow.js)
   }
 
-  // hitAt (basic melee swings): s from now at which the sim lands the blow. The clip is started / paced so
-  // its impact frame falls exactly there. Ability strikes deal their damage at once, so without hitAt the
-  // clip starts just before its impact frame (STRIKE_LEAD) instead of 0.2–0.3 s of wind-up after the number.
+  // hitAt (basic melee swings, and instant melee abilities under R1 — sim.js strikeDelay): s from now at which the
+  // sim lands the blow. The clip is started / paced so its impact frame falls exactly there. Other abilities take
+  // effect at once, so without hitAt the clip starts just before its impact frame (STRIKE_LEAD).
   // ability (optional): the ability's id — its own clip from the manifest's `abilities` table replaces the kind's ACTIONS
   // clip (kind may then be unknown); kind 'caststart' plays the start of its cast (the first of two `cast` clips)
   // manifest clip `id` if it plays on this champion now, or the closest fallback of it that does (a disorient → the
@@ -1215,6 +1224,7 @@ export class Character {
     if (this.form) this.form.play(kind, dur, hitAt, ability); // a druid form plays its own action (forms.js)
     if (kind === 'flinch') { this.hit(1); return; }
     if (this.deadT > 0) return; // a corpse plays nothing (05 §6: every other action stops)
+    if (kind === 'attack' && !ability && R1_PLAY.queue) { const k = this.cur; if (k && !k.out && k.r1 && k.t < k.strikeT) { this.queued = { dur, hitAt, at: this.time }; return; } } // R1: after the ability's strike (update)
     const abc = ability ? this.abOwn(ability) : null;
     const own = kind === 'caststart' ? this.castClips(ability).start : abc ? abc.release : null;
     if (kind === 'caststart' && !own) return;
@@ -1255,7 +1265,7 @@ export class Character {
       // and recovery then run at natural speed. A ranged shot leaves at the click, so its release is played a moment
       // after it (RANGED_LEAD) — the bolt and the flick read as one motion.
       lead = hitAt !== undefined ? hitAt : (kind === 'attack' ? RANGED_LEAD : STRIKE_LEAD);
-      const ws = Math.min(2.2, Math.max(ts, I / lead));
+      const ws = Math.min(ability && hitAt !== undefined ? 2.0 : 2.2, Math.max(ts, I / lead)); // an R1 ability strike: ≤ 2.0× (05 §6)
       t0 = Math.max(0, I - lead * ws); pre = ws;
     } else if (I !== undefined) {
       lead = hitAt !== undefined ? hitAt : STRIKE_LEAD;
@@ -1266,7 +1276,9 @@ export class Character {
     const fullA = full ? null : this.action(name, 'full');
     if (fullA) { fullA.reset(); fullA.setLoop(THREE.LoopOnce, 1); fullA.clampWhenFinished = true; fullA.time = t0; fullA.timeScale = a.timeScale; fullA.play(); }
     this.prevAct = this.cur;
-    this.cur = { kind, name, id: base, t: 0, len: pre ? lead + (len - I) / ts : (len - t0) / ts, a, fullA, full, legs: full, w: 0, ts, pre: pre ? lead : 0 };
+    this.cur = { kind, name, id: base, t: 0, len: pre ? lead + (len - I) / ts : (len - t0) / ts, a, fullA, full, legs: full, w: 0, ts, pre: pre ? lead : 0,
+      strikeT: I !== undefined ? lead : null, r1: !!(ability && hitAt !== undefined && I !== undefined) }; // strikeT: s from now to its strike / release
+    if (R1_PLAY.stopGuard && this.cur.strikeT != null) this.stopT = 0; // (a timed wind-up starts unfrozen)
     if (this.bow) { this.cur.bowEv = bowEvents(base, I ?? null, kind === 'attack'); this.cur.bowRel = this.cur.bowEv?.release ?? null; } // bow.js: draw / release markers
     if (this.gun) { this.cur.gunEv = gunEvents(base, I ?? null, kind === 'attack'); this.cur.gunRel = this.cur.gunEv?.release ?? null; } // gun.js: the shot (an rf clip's release, else the impact)
     this.act = this.cur;
@@ -1355,7 +1367,7 @@ export class Character {
     } else if (MANIFEST_CLIPS.cm_hit_add && clipMeta('cm_hit_add').layer === 'additive') this.playAdditive('cm_hit_add'); // 05 §4.2: a jolt on top of the action (else swallowed)
   }
 
-  hitStop(t) { this.stopT = Math.max(this.stopT || 0, t); }
+  hitStop(t) { const k = this.cur; if (R1_PLAY.stopGuard && k && !k.out && k.strikeT != null && k.t < k.strikeT - 0.04) return; this.stopT = Math.max(this.stopT || 0, t); } // (R1_PLAY)
   hasAbilityClip(ab) { return !!this.abOwn(ab)?.release; } // this ability's own clip has shipped (world.js)
   flash(k = 1) { if (this.form) this.form.flash(k); if (this.flashMats && this.opacity > 0.9) this.flashK = Math.max(this.flashK || 0, k); }
 
@@ -1476,6 +1488,8 @@ export class Character {
         if (c.fullA) c.fullA.setEffectiveWeight(0);
       } else actW = c.w;
     }
+    // R1: a basic swing that waited for an ability's strike (play) starts once it has struck, timed to its own blow
+    if (this.queued) { const q = this.queued, k = this.cur; if (!k || k.out || !k.r1 || k.t >= k.strikeT) { this.queued = null; const left = q.hitAt !== undefined ? q.hitAt - (this.time - q.at) : undefined; if (!dying && !frozen && !ccp && !st.stunned && !(left < -0.15)) { this.play('attack', q.dur, left !== undefined ? Math.max(0.04, left) : undefined); if (this.cur && this.cur !== k) this.cur.t += dt; } } } // (as if pressed at this frame's start, like an event)
     const C = this.cur;
     if (C !== c) actW = C ? C.w : 0;
     if (this.prevAct && this.prevAct !== C) { const p = this.prevAct; p.w = Math.max(0, p.w - dt / 0.1); p.a.setEffectiveWeight(p.w); p.fullA && p.fullA.setEffectiveWeight(0); if (p.w <= 0) this.prevAct = null; }
@@ -1569,6 +1583,9 @@ export class Character {
     const crouch = knee && !dying && !st.air;
     this.body.position.y = this.baseY - (crouch ? 0.2 * -knee * this.look.scale : 0) + this.groundLift; // keep the feet on the ground
     if (crouch) { const k = knee; this.addRot(b.thigh_l, k, 0, 0); this.addRot(b.thigh_r, k, 0, 0); this.addRot(b.calf_l, -k * 1.6, 0, 0); this.addRot(b.calf_r, -k * 1.6, 0, 0); this.addRot(b.foot_l, k * 0.6, 0, 0); this.addRot(b.foot_r, k * 0.6, 0, 0); }
+    // the correction layer (aimfix.js): cast strain, the aimed item / staff upright / staff carry, look-at — on the final
+    // spine, before the bow / gun (their own head and chest turns win while they draw / aim)
+    if (this.fix) this.fix.update(dt, st);
     // a rigged bow (bow.js): the draw — procedural (chest side-on, both arms by IK, aimed on the final spine after the
     // hunch and strafe yaw above) or a clip's own — then the string, limbs and arrow; picks the right hand's pose
     if (this.bow) this.bow.update(dt, st);

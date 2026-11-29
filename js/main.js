@@ -10,6 +10,7 @@ import { loadHeroAssets, preloadChampions } from './render/heroes.js';
 import { HUD, iconHTML, emblemStyle } from './ui/hud.js';
 import { Input, DEFAULT_BINDS, RESERVED_KEYS, keyLabel } from './input.js';
 import { Audio, AB_SOUND, HIT_SOUND, CAST_SOUND } from './audio.js';
+import { strikeDelayFor } from './sim/sim.js';
 import { Sim, moveFighter, RULES, rangeDist, segBlocked, angleTo, angleDiff, FACE_ARC, meleeBonus, airborne, MOVE_ABS, aimPick, assistPick, MELEE_AIM_WIDTH, MELEE_AUTO_RANGE } from './sim/sim.js';
 import { AI } from './sim/ai.js';
 import { useMap } from './sim/sim.js';
@@ -346,7 +347,7 @@ function selectClass(id) {
     if (i < 0) { world.previewAttack(); audio.play(A.ranged ? 'auto_' + id : (id === 'rogue' ? 'dagger' : 'swing')); return; }
     const ab = C.abilities[i];
     world.previewAbility(ab);
-    audio.play(AB_SOUND[ab.id]);
+    playAbSound(ab.id, undefined, strikeDelayFor(id, spec, ab.id));
   }));
   if (S.csMode === 'bots2v2' || S.csMode === 'duel' || S.csMode === 'bg') renderTeamPanel();
 }
@@ -971,7 +972,7 @@ function guestPredict(view, i, tid) {
   if (!ab.charges && ab.cd > 0) P.cds.set(i, { start: now, cd: ab.cd, seen: false });
   P.anim.set(ab.id, now);
   world.onAbilityAnim(S.myId, ab.id);
-  audio.play(AB_SOUND[ab.id], { x: me.x, z: me.z });
+  playAbSound(ab.id, { x: me.x, z: me.z }, strikeDelayFor(me.cls, me.spec, ab.id));
   hud.flashSlot(i);
 }
 // my fighter in the guest view, with the predictions laid over the last snapshot
@@ -1027,6 +1028,17 @@ function onSnapshot(s) {
 
 // ------------------------------------------------------------------ events → feedback
 // abilities whose damage is a weapon blow (melee impact sound, hit-stop); basic melee swings carry ev.melee
+// An ability's sound at the press. R1 (sim.js strikeDelay): an instant melee ability's blow lands `hit` s after the
+// press — the press gets a whoosh, the 'dmg' event plays the melee impact, and a distinctive impact sound (shield,
+// stun, lightning, magma …) is held back until the blow instead of playing twice.
+const STRIKE_SND = new Set(['melee_heavy', 'dagger', 'swing']), HELD_SND = new Set(['shield', 'stun', 'lightning', 'magma', 'mark_pop', 'holy_bolt', 'halo']);
+function playAbSound(abId, at, hit) {
+  const s = AB_SOUND[abId]; if (!s) return;
+  if (!(hit > 0)) { audio.play(s, at); return; }
+  audio.play('swing', at);
+  if (HELD_SND.has(s)) setTimeout(() => audio.play(s, at), hit * 1000);
+  else if (!STRIKE_SND.has(s)) audio.play(s, at); // anything else (a warcry …) keeps playing at the press
+}
 const MELEE_HIT_ABS = new Set(['rime_strike', 'glacier_cleave', 'crimson_strike', 'reaping_strike', 'viper_strike', 'rending_blow', 'crippling_slash', 'gutting_edge', 'steel_tempest', 'skull_crack', 'shield_slam', 'rending_axes', 'headtaker', 'skull_leap',
   'skullsplitter', 'ground_breaker', 'envenom', 'crippling_poison', 'execute', 'bladestorm', 'stormstrike', 'lava_lash', 'holy_strike', 'pal_shield_slam', 'rake', 'shred', 'ferocious_bite', 'maul', 'thrash', 'wild_pounce', 'bull_rush']);
 function handleEvents(evs, view) {
@@ -1041,7 +1053,7 @@ function handleEvents(evs, view) {
         // guest: an instant we already showed when the key went down (guestPredict) doesn't play twice
         const shown = ev.id === my && S.pred?.anim.get(ev.ab) > performance.now() - 1000;
         if (shown) S.pred.anim.delete(ev.ab);
-        if (!shown) { world.onAbilityAnim(ev.id, ev.ab); audio.play(AB_SOUND[ev.ab], pos(ev.id)); }
+        if (!shown) { world.onAbilityAnim(ev.id, ev.ab); playAbSound(ev.ab, pos(ev.id), ev.hit); }
         if (ev.id === my) { if (!shown) { const i = kitOf(F[my]).abilities.findIndex(a => a.id === ev.ab); hud.flashSlot(i); } }
         // callout when an enemy pops a big cooldown (30 s+ or its signature ability)
         else if (me && F[ev.id] && F[ev.id].team !== myTeam) {

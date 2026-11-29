@@ -31,6 +31,7 @@ import { createArena } from './arenas.js';
 import { VFX } from './vfx.js';
 import { FX } from './fx/fx.js';
 import { installFxDebug } from './fx/debug.js';
+import { SpellFX } from './fx/spells.js';
 import { makeMinion } from './minions.js';
 import { Character as ProcCharacter } from './characters.js';
 import { Character as HeroCharacter, heroesReady } from './heroes.js';
@@ -39,7 +40,7 @@ import { SHADOW_LAYER } from './champions.js';
 const makeChar = (cls, spec) => heroesReady() ? new HeroCharacter(cls, spec) : new ProcCharacter(cls);
 // undead summons (ghoul, abomination) are rigged champions with a minion look; null until assets load
 const makeHumanoidMinion = kind => { if (!heroesReady()) return null; try { const c = new HeroCharacter(kind); let prev = false; return { root: c.root, char: c, update: (dt, m) => { if (m.atk && !prev) c.play('attack', 0.6); prev = m.atk; c.update(dt, { speed: m.moving ? (kind === 'gorilla' ? 1.0 : 0.7) : 0 }); } }; } catch (e) { console.warn('minion model', e); return null; } };
-import { PILLARS, BRIDGE, archY, floorAt, hasBuff, angleDiff, currentMap, pointBlocked, meleeHitT } from '../sim/sim.js';
+import { PILLARS, BRIDGE, archY, floorAt, hasBuff, angleDiff, currentMap, pointBlocked, meleeHitT, strikeDelayFor } from '../sim/sim.js';
 // height for ground rings: on a sloped ramp lift them so the flat ring isn't half buried
 const PREVIEW_Z = 10; // class-screen model stands here (the arena centre is under the bridge)
 // default light and air; an arena overrides any of these with arena.env (see World.applyEnv)
@@ -127,6 +128,8 @@ export class World {
     // the new pooled effect system (docs/remodel/06 §2), drawn by its own pass right after the scene; it shares the
     // old VFX's 4 flash lights. Today it draws the weapon trails; the abilities move over from VFX in Phase 6.
     this.fx = new FX(this.renderer, this.camera, { scene: this.scene, fog: this.scene.fog, lightPool: this.vfx.lightPool, composer: this.composer });
+    // the abilities' effects on FX (06 §5, one module per class: fx/classes/); the old VFX skips what it has taken over
+    this.spells = new SpellFX(this.fx, this); this.vfx.owner = this.spells;
     installFxDebug(this.fx, this);
     // the sim's events reach VFX through world.vfx.onEvent (main.js): FX listens there too
     const vfxEvent = this.vfx.onEvent.bind(this.vfx);
@@ -247,6 +250,7 @@ export class World {
     this.minionModels = new Map();
     if (this.preview.char) { this.scene.remove(this.preview.char.root); this.preview.char = null; }
     this.vfx.clearAll();
+    this.spells.clear(); // (before the pools are cleared: its held sprites are released into live pools)
     this.fx.clearAll();
   }
 
@@ -275,8 +279,17 @@ export class World {
     this.scene.add(this.selRing, this.friendRing);
     this.selRing.visible = this.friendRing.visible = false;
     // compile the champions' shaders during the countdown instead of on the first frame they are drawn
-    // (that first-frame compile was a visible hitch when the gates open)
-    try { const p = this.renderer.compileAsync && this.renderer.compileAsync(this.scene, this.camera); if (p && p.catch) p.catch(() => {}); } catch (e) { /* older renderer: compiles lazily as before */ }
+    // (that first-frame compile was a visible hitch when the gates open) — and their faded variant too: three compiles
+    // a transparent material as another program, so the first stealth / death fade compiled it mid-fight
+    try {
+      const R = this.renderer;
+      if (R.compileAsync) {
+        const go = () => { const p = R.compileAsync(this.scene, this.camera); if (p && p.catch) p.catch(() => {}); };
+        go(); // (the programs are created synchronously inside the call; only the readiness check is async)
+        const fade = a => { for (const c of this.chars) if (c && c.setOpacity) c.setOpacity(a); };
+        fade(0.5); go(); fade(1);
+      }
+    } catch (e) { /* older renderer: compiles lazily as before */ }
   }
 
   showMenuScene() {
@@ -329,7 +342,7 @@ export class World {
 
   previewAbility(ab) {
     const c = this.preview.char; if (!c) return;
-    c.play(AB_ANIM[ab.id] || 'release', 0.6, undefined, ab.id);
+    c.play(AB_ANIM[ab.id] || 'release', 0.6, strikeDelayFor(c.cls, c.spec, ab.id) || undefined, ab.id); // an R1 strike as in a match
     const col = new THREE.Color(ab.color).getHex();
     const p = c.focusWorld();
     this.vfx.burst(p.x, p.y, p.z, [col, 0xffffff], 40, 4, 0.7, 0.45);
@@ -430,6 +443,7 @@ export class World {
     // stealth: never reveal an invisible enemy through their buff effects
     this.vfx.syncCasts(F, this.chars, f => kitOf(f).abilities[f.cast.idx]?.school, dt, this.time);
     this.vfx.syncBuffs(F.map(f => (f.team !== myTeam && hasBuff(f, 'stealth')) ? { ...f, buffs: [] } : f), this.chars, dt, this.time);
+    this.spells.update(dt, view, myTeam, myId); // the new effect system: casts, projectiles, zones, dashes, states
     this.updateGameCamera(dt, F[followId] || me, input);
   }
 
@@ -489,7 +503,10 @@ export class World {
     ch.lastAb = { ab, t: ch.time }; // the dash / charge that follows in the same tick belongs to this ability
     const kind = AB_ANIM[ab];
     // a dash ability is animated once, by its dash event (onDash; it played twice: 05 §10.3)
-    if (DASH_DUR[ab] === undefined && (kind || ch.hasAbilityClip?.(ab))) ch.play(kind, kind === 'raise' ? 0.7 : kind === 'slam' ? 0.6 : 0.42, undefined, ab); // ab: the manifest's clip for it wins
+    // R1 (sim.js strikeDelay): an instant melee ability's blow lands meleeHitT after the press, like a basic swing, so its
+    // clip strikes then (hitAt; the guest's prediction comes through here too); any other ability: STRIKE_LEAD
+    const hitAt = strikeDelayFor(ch.cls, ch.spec, ab) || undefined;
+    if (DASH_DUR[ab] === undefined && (kind || ch.hasAbilityClip?.(ab))) ch.play(kind, kind === 'raise' ? 0.7 : kind === 'slam' ? 0.6 : 0.42, hitAt, ab); // ab: the manifest's clip for it wins
     if (this.charState[id]) this.charState[id].faceT = 0.5;
   }
   // the swing time a basic attack is fitted into (onAuto; the class screen's attack button uses the same)
@@ -578,15 +595,9 @@ export class World {
 
   addShake(a) { this.shake = Math.min(1.2, this.shake + a); }
 
-  // sim events for the new effect system (wired in the constructor): today only the weapon trails — basic melee
-  // swings until just after the blow lands, melee abilities for their strike, tinted by a non-physical school
-  fxEvent(ev, ctx) {
-    if (ev.e !== 'auto' && ev.e !== 'ab') return;
-    const f = ctx.fighters && ctx.fighters[ev.id]; if (!f) return;
-    if (ev.e === 'auto') { if (!ev.ranged) this.fx.swing(ev.id, Math.max(0.3, ev.hit || 0) + 0.3, null); return; }
-    const ab = kitOf(f).abilities.find(a => a && a.id === ev.ab);
-    if (ab && ab.melee) this.fx.swing(ev.id, 0.7, ab.school !== 'phys' ? ab.school : null);
-  }
+  // sim events for the new effect system (wired in the constructor): SpellFX arms the weapon trails (basic melee swings
+  // until just after the blow lands, melee abilities for their strike) and routes everything else to the class modules
+  fxEvent(ev, ctx) { this.spells.onEvent(ev, ctx); }
 
   render(dt) {
     this.time += dt;

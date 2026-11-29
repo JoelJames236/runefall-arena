@@ -7,22 +7,24 @@
 // until the win rates stop moving. `duel` applies in 1v1, `team` whenever both teams have two or more champions,
 // `bg5` on the 5v5 flag battleground (it starts as a copy of `team`: a battleground is many small team fights).
 // A missing entry means 1 (untouched). docs/BALANCE.md has the win rates these produce.
+// Auto-tuned 2026-11-28 with R1 on (instant melee abilities land with their blow, js/sim/sim.js SIM_FLAGS.R1):
+// 8 passes of 40 rounds per pairing (1v1) / 6,000 random games (2v2), validated with 18,480 rounds / 12,000 games.
 export const TUNING = {
   duel: {
-    'mage:frost': 0.959, 'mage:fire': 0.986, 'rogue:subtlety': 1.004, 'rogue:assassination': 1.016,
-    'warrior:protection': 1, 'warrior:arms': 0.997, 'berserker:fury': 0.999, 'berserker:executioner': 1.006,
-    'paladin:crusader': 1.029, 'paladin:protection': 1.005, 'priest:discipline': 1.021, 'priest:shadow': 1.031,
-    'shaman:elemental': 0.974, 'shaman:enhancement': 0.987, 'hunter:beastmaster': 0.99, 'hunter:sharpshooter': 1.018,
-    'necromancer:summoner': 0.977, 'necromancer:curser': 0.954, 'druid:feral': 1.023, 'druid:restoration': 1.015,
-    'dreadknight:frost': 1, 'dreadknight:blood': 1,
+    'mage:frost': 0.918, 'mage:fire': 0.963, 'rogue:subtlety': 1.016, 'rogue:assassination': 1.016,
+    'warrior:protection': 1.054, 'warrior:arms': 1.049, 'berserker:fury': 1.034, 'berserker:executioner': 1.045,
+    'paladin:crusader': 1.045, 'paladin:protection': 1, 'priest:discipline': 1.051, 'priest:shadow': 1.038,
+    'shaman:elemental': 0.984, 'shaman:enhancement': 0.992, 'hunter:beastmaster': 0.944, 'hunter:sharpshooter': 0.967,
+    'necromancer:summoner': 0.944, 'necromancer:curser': 0.892, 'druid:feral': 1.029, 'druid:restoration': 0.963,
+    'dreadknight:frost': 1.051, 'dreadknight:blood': 1.015,
   },
   team: {
-    'mage:frost': 1.145, 'mage:fire': 1.125, 'rogue:subtlety': 0.918, 'rogue:assassination': 0.927,
-    'warrior:protection': 0.894, 'warrior:arms': 1.026, 'berserker:fury': 0.989, 'berserker:executioner': 0.946,
-    'paladin:crusader': 0.971, 'paladin:protection': 0.979, 'priest:discipline': 1.017, 'priest:shadow': 0.95,
-    'shaman:elemental': 1.09, 'shaman:enhancement': 0.937, 'hunter:beastmaster': 1.076, 'hunter:sharpshooter': 1.11,
-    'necromancer:summoner': 1.018, 'necromancer:curser': 0.997, 'druid:feral': 0.903, 'druid:restoration': 1.01,
-    'dreadknight:frost': 0.96, 'dreadknight:blood': 1.15, // balance-tested in the lab (docs/remodel/09-dread-knight.md §8)
+    'mage:frost': 1.076, 'mage:fire': 1.055, 'rogue:subtlety': 0.988, 'rogue:assassination': 0.972,
+    'warrior:protection': 0.933, 'warrior:arms': 1.061, 'berserker:fury': 1.023, 'berserker:executioner': 0.996,
+    'paladin:crusader': 0.973, 'paladin:protection': 1, 'priest:discipline': 0.997, 'priest:shadow': 0.937,
+    'shaman:elemental': 1.077, 'shaman:enhancement': 0.971, 'hunter:beastmaster': 1.013, 'hunter:sharpshooter': 1.054,
+    'necromancer:summoner': 0.984, 'necromancer:curser': 0.938, 'druid:feral': 0.949, 'druid:restoration': 0.95,
+    'dreadknight:frost': 0.995, 'dreadknight:blood': 1.164,
   },
 };
 TUNING.bg5 = { ...TUNING.team };
