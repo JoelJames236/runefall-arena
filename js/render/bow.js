@@ -59,6 +59,15 @@ export const DRAW = {
   fix: 0.08,
 };
 
+// The bow at rest (idle, run, hits: no other action on the arms, no draw): the bow arm holds it upright at the left
+// side, string toward the body. The bw clips hang the hand, and a fist's haft lies across the forearm, so their bow sits
+// 45–110° from upright (gripfix QA). Aim frame as DRAW. upper: the upper arm's direction [left, up, forward] (the elbow
+// below the shoulder); pitch: ° the forearm rises from level; dev: ° the hand bends up from the forearm (the Tripo bow is
+// fitted 29° off square to the fingers: pitch + dev bring it upright); inward: share the forearm turns toward the body
+// (< 0: out); cant: ° the bow's top leans out; inT / outT: s to blend in / out (the draw takes over from it); reach: share
+// of the arm's length the IK may use
+export const REST = { upper: [0.32, -0.95, 0], pitch: 10, dev: 18, inward: -0.05, cant: 6, inT: 0.25, outT: 0.15, reach: 0.99 };
+
 // a clip's bow events, sorted: { start: on at t = 0, ev: [[t, on], …], release: first release (s) | null, gate }; null =
 // the clip doesn't use the bow. impact / shot: the clip plays as a shot (fallback: release at its impact, gated — the
 // procedural draw's shots)
@@ -261,6 +270,8 @@ export const basisQ = (X, Y, out) => { // a rotation whose +X is X and +Y is Y (
 const _up = new THREE.Vector3(0, 1, 0), _dT = V3(), _dN = V3(), _dV = V3(), _dP = V3(), _dW = V3(), _dO = V3();
 const _tF = V3(), _tV = V3(), _tO = V3(), _tA = V3(), _tq = Q4(), _tR = Q4(), _pD = V3(), _pX = V3(), _pA = V3();
 const _dq = Q4(), _dqA = Q4(), _dqB = Q4(), _dqH = Q4(), _dqR = Q4(), _dqT = Q4(), _dM = new THREE.Matrix4();
+const _rD = V3(), _rL = V3(), _rS = V3(), _rE = V3(), _rW = V3(), _rF = V3(), _rH = V3(), _rU = V3(), _rB = V3(), _rUa = V3(), _rq = Q4();
+const _rq2 = Q4(), _rY = V3(), _rZ = V3(), _rT = V3();
 // turn bones ([bone, share], …) about world up so the reference bone's facing (fwdL, its local) is `target` rad left of
 // the level direction D, by w
 export function turnAbout(list, ref, fwdL, D, target, w) {
@@ -308,6 +319,14 @@ class BowDraw {
     this.H = new THREE.Vector3(); this.H0 = new THREE.Vector3(); this.hq = this.qDraw.clone(); this.hq0 = this.qDraw.clone();
     this.pole = this.poles.draw.clone(); this.pole0 = this.poles.draw.clone(); this.brace = new THREE.Vector3();
     this.segTo = 'anchor'; this.segT = 1; this.segDur = 1; this.segEase = ease; this.snap = false;
+    // the rest hold (REST): hand_l's frame → (fingers, the bow's up); none without a finger joint to measure from
+    const fj = B.middle_01_l || B.ring_01_l;
+    if (fj) {
+      const iq = wq(B.hand_l).invert();
+      const hf = at(fj).sub(at(B.hand_l)).applyQuaternion(iq), bu = new THREE.Vector3(0, 1, 0).applyQuaternion(wq(rig.root)).applyQuaternion(iq);
+      this.qRest0 = basisQ(hf, bu, new THREE.Quaternion()).invert(); this.hf = hf.normalize(); // (hf: rest() measures the bow's up against it each frame)
+    } else this.qRest0 = null;
+    this.rw = 0;
     // the bones this layer turns are put back to the animation's values before the next mixer update (heroes.js)
     ch.layerSaved = ch.layerSaved || [];
     for (const b of [...this.L1, ...this.R1, ...this.spine.map(s => s[0]), ...this.neck.map(s => s[0])]) if (!ch.layerSaved.some(S => S.node === b)) ch.layerSaved.push({ node: b, q: b.quaternion.clone() });
@@ -329,6 +348,7 @@ class BowDraw {
   step(dt, st, S) {
     const c = this.ch.cur, T = DRAW.t;
     this.loosed = false;
+    this.rest(dt, st);
     if (!(dt > 0)) { this.pose(0); return; }
     const shotAct = c && !c.out && c.bowEv && c.bowEv.gate && c.bowRel != null ? c : null;
     const busy = c && !c.out && !shotAct && c.kind !== 'hit' && (c.w > 0.3 || c.t > 0.05); // another action (an ability, a dash, a clip-driven shot)
@@ -358,6 +378,43 @@ class BowDraw {
   }
   // turn bones about world up so the reference bone's facing (fwdL, its local) is `target` rad left of D, by w
   turn(list, ref, fwdL, D, target, w) { turnAbout(list, ref, fwdL, D, target, w); }
+  // the rest hold (REST): the bow arm by two-bone IK — the elbow below the shoulder, the forearm forward, the hand bent up
+  // so the bow stands upright beside the body; on whenever no other action has the arms (the draw blends from it)
+  rest(dt, st) {
+    if (!this.qRest0) return;
+    const ch = this.ch, c = ch.cur, R = REST;
+    const shot = c && !c.out && c.bowEv && c.bowEv.gate && c.bowRel != null;
+    // (an action's last R.inT s: the hold comes in while it fades out, so the bow doesn't swing round in between)
+    const busy = c && !c.out && !shot && c.kind !== 'hit' && (c.w > 0.3 || c.t > 0.05) && !(c.t > c.len - R.inT);
+    const want = st.dead || st.stunned || st.casting || st.victory || st.tempest || busy ? 0 : 1;
+    if (dt > 0) { const r = want ? 1 / R.inT : 1 / R.outT; this.rw = Math.max(0, Math.min(1, this.rw + Math.max(-dt * r, Math.min(dt * r, want - this.rw)))); }
+    else this.rw = want;
+    const w = ease(this.rw); if (!(w > 0)) return;
+    ch.root.updateWorldMatrix(true, false);
+    const D = _rD.setFromMatrixColumn(ch.root.matrixWorld, 2); D.y = 0; if (D.lengthSq() < 1e-8) D.set(0, 0, 1); D.normalize();
+    _rL.crossVectors(_up, D).normalize();
+    const [U, Lo, Hd] = this.L1; Hd.updateWorldMatrix(true, false);
+    // the bow's up in the hand's frame now (the grip turn included: an ability's manifest grip may still be turning it
+    // while the hold comes in) → qRest0, as the constructor's (fingers → +X, the bow's up → +Y)
+    this.rig.root.updateWorldMatrix(true, false);
+    Hd.matrixWorld.decompose(_rT, _rq, _rZ); this.rig.root.matrixWorld.decompose(_rT, _rq2, _rZ);
+    _rY.set(0, 1, 0).applyQuaternion(_rq2).applyQuaternion(_rq.invert()); _rY.addScaledVector(this.hf, -_rY.dot(this.hf)).normalize(); _rZ.crossVectors(this.hf, _rY);
+    this.qRest0.setFromRotationMatrix(_dM.makeBasis(this.hf, _rY, _rZ)).invert();
+    _rS.setFromMatrixPosition(U.matrixWorld);
+    const l1 = _rS.distanceTo(_rE.setFromMatrixPosition(Lo.matrixWorld)), l2 = _rE.distanceTo(_rW.setFromMatrixPosition(Hd.matrixWorld));
+    _rUa.copy(_rL).multiplyScalar(R.upper[0]).addScaledVector(_up, R.upper[1]).addScaledVector(D, R.upper[2]).normalize(); // the upper arm
+    _rE.copy(_rS).addScaledVector(_rUa, l1);                                           // the elbow
+    const p = R.pitch * DEG, d = R.dev * DEG, k = R.cant * DEG;
+    _rF.copy(D).multiplyScalar(Math.cos(p)).addScaledVector(_up, Math.sin(p)).addScaledVector(_rL, -R.inward).normalize(); // the forearm
+    _rW.copy(_rE).addScaledVector(_rF, l2);                                            // the wrist
+    _rU.copy(_up).addScaledVector(_rF, -_rF.y).normalize();
+    _rH.copy(_rF).multiplyScalar(Math.cos(d)).addScaledVector(_rU, Math.sin(d));       // the fingers (bent up)
+    _rB.copy(_up).multiplyScalar(Math.cos(k)).addScaledVector(_rL, Math.sin(k));       // the bow's up (leaning out)
+    // the hand's world rotation: fingers → _rH, the bow's up as close to _rB as that allows (basisQ without allocation)
+    _rU.copy(_rH).normalize(); _rB.addScaledVector(_rU, -_rB.dot(_rU)).normalize(); _rL.crossVectors(_rU, _rB);
+    _rq.setFromRotationMatrix(_dM.makeBasis(_rU, _rB, _rL)).multiply(this.qRest0);
+    solveArm(U, Lo, Hd, _rW, _rq, _rUa, w, R.reach);
+  }
   pose(dt) {
     const w = this.w, ch = this.ch, rig = this.rig; if (!(w > 0)) return;
     // the aim frame: D = the champion's facing (level), X = its left

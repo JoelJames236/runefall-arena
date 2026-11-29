@@ -240,9 +240,10 @@ looks as before (A/B below). The state → clip map, the manifest tables and wha
 - **The AI swaps the arms** in about half the one-handed takes (the left arm swings the weapon). Manifest
   `mirror: true` plays a take mirrored left ↔ right (attack-anims.js `mirrorData`).
 - **Grips.** The master's hands are empty, so the item follows the fist's roll: `grip` is `fist`, `rev` (π about
-  the palm axis: blade out of the little-finger side), `flip` (π about the haft: only the edge turns round) or
-  `pinch` (−π/2: the wands are fitted like a hammer handle, 81–89° off the index finger), or per champion
-  (`{ default: "rev", warrior: "fist" }`). Tome / relic hands are never turned.
+  the palm axis: blade out of the little-finger side), `flip` (π about the haft: only the edge turns round),
+  `revflip` (both), `pinch` (−π/2: the wands are fitted like a hammer handle, 81–89° off the index finger) or
+  `[z, y, x]` degrees; per champion (`{ default: "rev", warrior: "fist" }`) and per hand (`{ r: "revflip", l: "fist" }`).
+  Tome / relic hands are never turned. See "Grip fix" below.
 - **Two-handers** need "gripping one pole-axe with BOTH hands, the fists touching on the shaft"; even then most takes
   keep the hands 0.6–0.9 m apart (the IK reaches grip2 only near the strike).
 - **Staffs and wands point where the thumb points** — and the AI mostly ignores thumb directions in the prompt.
@@ -253,3 +254,45 @@ looks as before (A/B below). The state → clip map, the manifest tables and wha
 - **Picking** is done by agents that build each take through `loadManifest()` on the real champions with their
   items and measure aim / edge lead (≤ 20°), item through the body, loop seams, foot slide, stride and timing, plus
   a contact sheet per clip; `build-sets.mjs` (scratchpad) writes the set files and manifest entries from their picks.
+## Grip fix after Phase 4 (2026-11-29)
+
+Phase 4 shipped with one grip per clip, applied to both hands of every champion of the set. In game almost every weapon
+was held the wrong way round (axes head-down or backwards, daggers down, the bow canted over the shoulder, the
+blunderbuss across the hips). What we learned:
+
+- **Grips are per champion and per hand.** The champions' sockets were fitted differently (`champions.json` `adjust`)
+  and the Tripo takes roll the two wrists differently, so one value rarely fits both hands or every champion of a set.
+  A clip's `grip` resolves per champion (`'cls:spec'`, `'cls'`, `default`), then per hand (`{ r, l }`, a missing
+  hand = `fist`), then to a socket turn (heroes.js `gripQuat`: `fist` / `rev` / `flip` / `revflip` / `pinch` or
+  `[z, y, x]` degrees, turned Z then Y then X in the socket frame: +X knuckles, +Y haft toward the thumb, +Z palm axis).
+- **Which clip decides:** the playing action once it is mostly in → the cast pose while it holds the arms → the run's
+  arms clip (`<set>_run_up` / `_sprint_up`; the legs clip carries none) → the locomotion clip → the idle. A library clip
+  (no manifest entry: fallback abilities, `Spell_Simple_Idle_Loop`) takes the stance idle entry's `gripLib` when it has
+  one (th: `fist`, the old look; mc / wd: `[90, 0, 0]`), else falls through like a clip without a grip.
+- **A grip that turns the haft end for end** (`rev`, `revflip`) carries a two-hander's `grip2` past the pommel;
+  heroes.js `placeGrip2` puts it back with the turn undone, so the left hand stays on the haft.
+- **No grip fixes an arm pose.** The bw / rf idles hang the hand: bow.js `REST` (`BowDraw.rest`) holds the bow upright
+  at the left side and gun.js `GUN.ready` (`GunAim.ready`) holds the blunderbuss at low ready whenever no action has the
+  arms; the draw and the aim blend from them.
+- **Warrior Protection joined `sets`** (it was `held`): the sns clips carry `warrior:protection` keys — the orc's
+  one-handed axe needs `revflip` / angles where the paladin's symmetric sword takes `rev` / `pinch`.
+
+How to check a grip: in the game page (`?sets=-th` etc. shows the old look of a set for comparison), play the clip on
+the set's champions in a studio scene and shoot front + side at the idle, the run, each wind-up and the strike /
+release marker; heads and blades up or forward at rest, the edge leading into the target at the marker, nothing
+through the body. Try values live with `clipMeta('<clip>').grip = …` (attack-anims.js), then write them to the
+manifest with a one-entry merge (the scratchpad's `mf-set.mjs`), never by hand while others edit it.
+
+**Verification pass (one agent per spec, all 22).** Fixes on top: a grip turns with the action's blend weight, the way
+round that moves the weapon least (no 180° flash in the hand between idle and attack); reaction, stun, knockdown and
+death clips carry their own per-spec keys (staves and maces pointed backwards or into the floor); warrior:protection's
+round shield faces forward (heroes.js `SHIELD_FACE`); the Dread Knights' held weapons got their own grip table and
+carry (no blade through the body); the gun holds through hits / dashes and a shot waits ≤ 0.2 s for the body; a bot's
+body turns onto its ranged shot for 0.5 s (world.js `aimYaw`, main.js passes the auto's aim). A take that fails QA can be
+left out with the clip field `off: true` (its fallback plays). `?sets=off` / `?sets=-th,-dw` keep sets off (QA).
+Left for new takes: th_execute lands 20–60° right of the target, th_victory hunched, th_windup_loop / dw_cross /
+dw_double / dw_clash never made (library clips play), sns_atk_1 ends tip-down ~0.35 s.
+
+**The run (2026-11-29).** cm_run's stride (1.89 m a loop) turned the legs at 7 steps / s at the classes' run speeds
+(6.8–7.8 m/s). The run plays the long-stride take cm_sprint (2.92 m) with the rate capped at 1.3 (≈ 4 steps / s, the
+feet slide a little above it); a sprint may go to 1.7 (heroes.js `RUN_RATE_MAX`, `SPRINT_RATE_MAX`).

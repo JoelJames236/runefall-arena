@@ -51,7 +51,7 @@ export const AIM = {
   rate: 20, blendK: 2,
   upright: { max: 14, wrist: 35, shoulder: 30, floor: 0.04 },
   carry: { fist: [-0.18, -0.34, 0.12], haft: [-0.12, 0.97, 0.16], edge: [0, 0.1, 1], pole: [-0.3, -0.5, -0.8], keep: 0.2, rate: 5 },
-  carryBy: { 'druid:restoration': { fist: [-0.28, -0.3, 0.16], haft: [-0.3, 0.92, 0.22] } }, // per champion (a bull-folk's head and horns are wide)
+  carryBy: { 'druid:restoration': { fist: [-0.34, -0.3, 0.16], haft: [-0.3, 0.92, 0.22] } }, // per champion (a bull-folk's head and horns are wide; fist x -0.34: at -0.28 the backpedal's staff sat inside the leg capsules and popped flat for 2 frames every stride, grip verify 2026-11-29)
 };
 // twoHand: slide: m the left fist may slide up the haft (≥ gap m between the fists); pivot: the weapon turns about
 // this share of the way from the right fist to its head (1: the head keeps its path); turn: most °; shift: most m the
@@ -195,7 +195,7 @@ export class AimFix {
     if (!(w > 1e-3)) { this.slide(0); this.short = 0; this.turned = 0; this.shifted = 0; return; }
     this.reachTH(w);
   }
-  slide(s) { if (this.slid === s) return; this.slid = s; const T = this.ch.ik.target; T.position.copy(this.g2Base); if (s) { this.gr.updateWorldMatrix(true, false); _s.setFromMatrixScale(this.gr.matrixWorld); T.position.y += s / (_s.y || 1); } }
+  slide(s) { if (this.slid === s) return; this.slid = s; this.ch.placeGrip2(s); } // (grip2 with a reversed grip: heroes.js placeGrip2)
   // the run carry: the right fist and the item's frame in the chest's frame (C: TWOHAND.carry / AIM.carry), the right
   // arm by IK, by w
   carry(C, w) {

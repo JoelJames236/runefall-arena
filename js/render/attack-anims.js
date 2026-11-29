@@ -289,6 +289,7 @@ function metaOf(id, e) {
     layer: LAYERS.includes(e.layer) ? e.layer : 'full', loop: !!e.loop, markers, speed: e.speed ?? 1,
     impact: markers.strike ?? markers.release ?? null, // s into the trimmed clip at which the blow lands / the spell leaves
     hand: e.hand || 'r', grip: e.grip ?? null, offL: !!e.offL, stride: e.stride ?? null, ikL: e.ikL ?? null,
+    gripLib: e.gripLib ?? null, // (a stance idle's entry) the grip of the library clips that play over the stance (heroes.js gripMode)
     keepTurn: e.keepTurn ?? 0.25, measured: e.measured !== false, loaded: false, from: 0, to: null, source: null,
     // the pelvis ends where it started, horizontally (the sim moves the champion; loops: every track closes); true:
     // its height too while that is noise (< 5 cm), 'xz': never its height, 'xyz': always, false: the travel is kept
@@ -345,13 +346,13 @@ async function readManifest(url, data) {
       const src = sourceFor(d.bones, f), byName = new Map();
       for (const c of d.clips) if (!byName.has(c.name)) byName.set(c.name, c);
       for (const [id, e] of Object.entries(MANIFEST.clips)) {
-        if (!e || e.file !== f) continue;
+        if (!e || e.file !== f || e.off) continue; // off: true — a take that failed QA is not loaded (its fallback plays)
         const c = byName.get(META[id].src); if (!c) continue;
         try { buildClip(id, c, src); } catch (err) { console.warn('manifest: clip', id, 'failed, using its fallback', err); }
       }
     }
     try { chainClips(); } catch (err) { console.warn('manifest: chaining clips failed', err); }
-    for (const set of SETS) SET_ON[set] = setReady(set);
+    for (const set of SETS) SET_ON[set] = setReady(set) && !SETS_OFF.has(set);
   } catch (err) { console.warn('animation manifest failed, using the old clips', err); }
   return MANIFEST;
 }
@@ -383,6 +384,10 @@ function chainClips() {
 // The stance sets (05 §3); a clip id's set is its prefix ('th_atk_1' → 'th'). 'cm' is shared by every humanoid.
 export const SETS = ['sns', 'th', 'dw', 'dg', 'mc', 'wd', 'st', 'bw', 'rf'];
 const SET_ON = {};
+// ?sets=off keeps every stance set off (the old look), ?sets=-th,-dw single ones (QA: before / after)
+const SETS_OFF = (() => {
+  try { const v = new URLSearchParams(location.search).get('sets'); return v == null ? new Set() : v === 'off' ? new Set(SETS) : new Set(v.split(',').filter(s => s.startsWith('-')).map(s => s.slice(1))); } catch { return new Set(); }
+})();
 export const setOfClip = id => { const p = typeof id === 'string' ? id.slice(0, id.indexOf('_')) : ''; return p === 'cm' || SETS.includes(p) ? p : null; };
 // A set switches on as a whole (05 §3): once its idle and at least one of its basic attacks have loaded. Until then
 // every one of its clips (run arms, casts, abilities, victory) resolves through `fallback` to today's look.

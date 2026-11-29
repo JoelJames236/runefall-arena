@@ -557,6 +557,12 @@ test asks for it.
 - One JSON per set (`cm.json`, `sns.json` …) made by `tools/anim-extract.mjs` (existing) from each Tripo export:
   ~0.6–1 MB each before compression; load only the sets in the match (≤ 4 sets + `cm` in a 2v2).
 - `fallback`: like WoW, a missing clip falls back to a related one, so the game runs at every stage of production.
+- `grip` (2026-11-29, heroes.js `gripMode` / `gripQuat`): how a merged weapon sits in the fist during the clip —
+  `fist` (as fitted), `rev` (π about the palm axis Z), `flip` (π about the haft Y), `revflip` (both), `pinch`
+  (−π/2 about Z) or `[z, y, x]` degrees (turned Z, then Y, then X); per champion `{ "default": …, "cls": …,
+  "cls:spec": … }`, whose values may be per hand `{ "r": …, "l": … }` (a missing hand = `fist`). A stance idle's
+  `gripLib` is the grip of the library clips (no manifest entry) that play over the stance. See ATTACK_ANIMATIONS.md
+  "Grip fix after Phase 4".
 
 ---
 

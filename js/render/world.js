@@ -387,9 +387,12 @@ export class World {
       let yaw = f.yaw;
       const o = F[f.cast && f.cast.tid >= 0 ? f.cast.tid : f.target];
       if ((f.cast || cs.faceT > 0) && o && o !== f && f.alive) yaw = Math.atan2(o.x - f.x, o.z - f.z);
-      cs.faceT -= dt;
+      else if (cs.aimT > 0 && i !== myId && f.alive) yaw = cs.aimYaw; // a ranged basic attack: the body turns onto the shot (a kiting bot shoots back)
+      cs.faceT -= dt; cs.aimT = (cs.aimT || 0) - dt;
+      ch.wantYaw = yaw; // gun.js: an up gun's shot waits until the body has come round onto it
+      if (ch.gun) { const oc = o && o !== f && f.alive ? this.chars[o.id] : null, b = oc && oc.bones && oc.bones.spine_03; ch.gun.aimAt = b ? b.getWorldPosition(ch.gun.aimAt || new THREE.Vector3()) : null; } // the bore pitches onto the target's chest
       if (cs.yaw === undefined) cs.yaw = yaw;
-      cs.yaw += angleDiff(cs.yaw, yaw) * (1 - Math.exp(-dt * (i === myId ? 28 : 16))); // your own champion turns with the mouse almost at once
+      cs.yaw += angleDiff(cs.yaw, yaw) * (1 - Math.exp(-dt * (i === myId || cs.aimT > 0 ? 28 : 16))); // your own champion turns with the mouse almost at once; a bot's ranged auto as fast (the arrow / bolt leaves along the facing)
       ch.root.rotation.y = cs.yaw;
       // movement direction relative to facing (for backpedal/strafe animation)
       let back = false, strafe = 0, moveAng = 0;
@@ -512,10 +515,12 @@ export class World {
   // the swing time a basic attack is fitted into (onAuto; the class screen's attack button uses the same)
   autoDur(ch) { return ch.lookKey === 'berserker:executioner' || ch.lookKey === 'paladin' || ch.lookKey === 'warrior:arms' ? 0.85 : { rogue: 0.36, warrior: 0.55, berserker: 0.5, paladin: 0.5, mage: 0.42, priest: 0.42, shaman: 0.45 }[ch.cls] || 0.45; }
   // hit: s until the blow of a melee swing lands in the sim — the swing animation is timed to connect then
-  onAuto(id, hit) {
+  onAuto(id, hit, aimYaw) {
     const ch = this.chars[id]; if (!ch) return;
     ch.play('attack', this.autoDur(ch), hit > 0 ? hit : undefined);
-    // basic attacks are aimed: the body keeps facing where its player aims (no snap towards the selected target)
+    // basic attacks are aimed: the body keeps facing where its player aims (no snap towards the selected target); a
+    // ranged one turns a bot's body onto the shot for a moment (gun.js / bow.js aim along the facing)
+    const cs = this.charState[id]; if (aimYaw !== undefined && cs) { cs.aimYaw = aimYaw; cs.aimT = 0.5; }
   }
   // A blow connected: the victim flinches and flashes; a weapon blow briefly freezes the attacker's swing on
   // the moment of contact (hit-stop), which is what makes a melee hit read as heavy. The reaction's direction and size

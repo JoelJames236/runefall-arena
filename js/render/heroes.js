@@ -88,10 +88,37 @@ LOOKS['shaman:enhancement'] = { ...LOOKS.shaman, hair: [], weapons: ['stormaxe',
 LOOKS['hunter:sharpshooter'] = { ...LOOKS.hunter, weapons: ['longbow'], idle: 'Idle_Loop', tint: [0.24, 0.2, 0.16] };
 LOOKS['necromancer:curser'] = { ...LOOKS.necromancer, tint: [0.15, 0.1, 0.2], glow: 0xb070ff };
 LOOKS['druid:feral'] = { ...LOOKS.druid, weapons: [] };
+// Frost Dread Knight: the turn of its two code-built runeblades in the fist per clip (fistWeapons; look.clipGrip, library
+// clips too), per hand { r, l }: 'idle' (the idle hold), 'pinch', 'fist' or [z, y, x] ° from the fist grip (gripQuat). With
+// 'fist' / the idle hold a blade went through the torso or head in a third of a bot duel's frames: chop_l's guard hand
+// through the head, the cast pose (Grave Chains, Winter's Howl, Rune Ward, Heart of Winter) and the victory through the
+// belly, the flinches / interrupt / getup through the head, the run's swinging arms through chest and back; with these
+// and carry none (grip verify 2026-11-29). chop_r / chop_l: the striking blade sweeps level and meets the target at the
+// strike (it hung down to the floor). carry (as Blood): the idle's arms over the shared cm_* legs.
+const DK_FROST_GRIP = {
+  chop_l: { l: 'pinch', r: [-90, 0, 45] }, chop_r: 'pinch',
+  Sword_Regular_A: { r: [45, 0, -45], l: 'idle' }, Sword_Regular_B: { r: [-15, 0, -75], l: [-45, 0, -45] }, Sword_Attack: { r: [30, 0, -15], l: 'idle' },
+  Spell_Simple_Shoot: { r: [-15, 0, -45], l: 'idle' }, Dance_Loop: { r: [-15, 0, -30], l: 'idle' },
+  cm_hit_front: { r: [-30, 0, 0], l: [-45, 0, 0] }, cm_hit_back: { r: [-75, 0, 0], l: [-30, 0, 0] }, cm_hit_heavy: { r: [-30, 0, 0], l: [-60, 0, -30] },
+  cm_interrupt: { r: [-75, 0, -30], l: [-30, 0, 0] }, cm_stun_start: { r: [-45, 0, 75], l: [-30, 0, 0] }, cm_stun_loop: [-30, 0, 0],
+  cm_knockdown: { r: [-30, 0, 0], l: 'fist' }, cm_down_loop: [-30, 0, 0], cm_getup: { r: [-75, 0, 60], l: [165, 0, 15] },
+  cm_disorient_loop: { r: [-45, 0, 0], l: [45, 0, -30] }, cm_death_front: { r: [-60, 0, 0], l: [-60, 0, -45] },
+  cm_death_back: { r: [0, 0, -45], l: [-105, 0, -30] }, cm_defeat: { r: [-120, 0, 0], l: [-60, 0, -15] }, cm_land_heavy: { r: [-45, 0, 45], l: [-30, 0, -60] },
+  cm_hit_add: { r: [45, 0, -30], l: 'idle' }, // the additive flinch over the carry hold (its right arm jerks up: the blade crossed the face)
+};
 // Dread Knight (Risen): pale undead knight in dark plate, two frost runeblades / a blood-runed greatsword
 LOOKS.dreadknight = { outfit: 'Male_Ranger', head: 'Superhero_Male_FullBody', hair: [], hide: ['Head_Hood', 'Acc_Pauldron'],
-  tint: [0.16, 0.2, 0.3], tintAmt: 0.8, skinTint: [0.7, 0.76, 0.84], scale: 1.07, weapons: ['runesword', 'runeswordL'], idle: 'Sword_Idle', glow: 0x7ad0ff, race: 'undead', hunch: 0, genLift: 0.12 }; // Risen: upright, no undead stoop
-LOOKS['dreadknight:blood'] = { ...LOOKS.dreadknight, weapons: ['greatsword'], tint: [0.22, 0.07, 0.09], glow: 0xff3a4a };
+  tint: [0.16, 0.2, 0.3], tintAmt: 0.8, skinTint: [0.7, 0.76, 0.84], scale: 1.07, weapons: ['runesword', 'runeswordL'], idle: 'Sword_Idle', glow: 0x7ad0ff, race: 'undead', hunch: 0, genLift: 0.12,
+  carry: true, clipGrip: DK_FROST_GRIP }; // Risen: upright, no undead stoop
+// carry: no stance set, so the shared cm_* legs (run, sprint, strafes, back, walk, turns, jump, root struggle) brought
+// their own arms, which pump an empty fist: the code-built greatsword swung across the hips, back over the shoulder and
+// through the torso (grip verify 2026-11-29). The look's idle (Sword_Idle) plays the upper body over them instead.
+// clipGrip: this look's turn of a code-built weapon per Tripo clip (fistWeapons; over the clip's own grip): axe2h
+// 'palmRev' — raised at the wind-up, at the target at the strike, the same top right → bottom left swing ('fist' trailed
+// the tip 1.2 m behind, then 16 cm into the floor); the stun / knockdown / flinch takes 'palm' — the blade up at the
+// side ('fist' laid it across the hips and through the thighs, and into the floor in the fall)
+LOOKS['dreadknight:blood'] = { ...LOOKS.dreadknight, weapons: ['greatsword'], tint: [0.22, 0.07, 0.09], glow: 0xff3a4a, carry: true,
+  clipGrip: { axe2h: 'palmRev', cm_stun_start: 'palm', cm_stun_loop: 'palm', cm_knockdown: 'palm', cm_hit_front: 'palm', cm_hit_back: 'palm', cm_hit_heavy: 'palm' } };
 // undead summons (minions)
 LOOKS.ghoul = { outfit: 'Male_Peasant', head: 'Superhero_Male_FullBody', hair: [], hide: [], tint: [0.2, 0.24, 0.16], tintAmt: 0.8, skinTint: [0.5, 0.6, 0.42], scale: 0.95, weapons: [], idle: 'Zombie_Idle_Loop', walk: 'Zombie_Walk_Fwd_Loop', noArmor: true, race: 'undead' };
 LOOKS.abomination = { ...LOOKS.ghoul, outfit: 'Superhero_Male_FullBody', head: null, parts: [{ src: 'Male_Peasant', only: ['Legs', 'Feet'] }], skinTint: [0.55, 0.66, 0.46], scale: 1.4, race: 'orc' };
@@ -146,7 +173,9 @@ const ATTACK_FALLBACK = { 'berserker:executioner': ['TreeChopping_Loop'], 'warri
 const IMPACT = { Sword_Regular_A: 0.25, Sword_Regular_B: 0.27, Sword_Regular_C: 0.65, Sword_Attack: 0.4, TreeChopping_Loop: 0.13, Punch_Jab: 0.17, Punch_Cross: 0.22,
   Melee_Hook: 0.25, Shield_OneShot: 0.1, OverhandThrow: 0.38, Zombie_Scratch: 0.58 };
 const STRIKE_LEAD = 0.07; // s between pressing an instant strike and its animation connecting
-const RUN_RATE_MAX = 1.7; // highest playback rate of a manifest run clip (stride-matched below it)
+// highest playback rate of a manifest run clip (stride-matched below it; above, the feet slide a little): the run 1.3
+// (≈ 4 steps / s on the long-stride take), a sprint 1.7
+const RUN_RATE_MAX = 1.3, SPRINT_RATE_MAX = 1.7;
 const RANGED_LEAD = 0.14; // s from a ranged basic attack (the bolt leaves at once) to the release of its Tripo motion
 // R1 (05 §6: an instant melee ability's blow lands hitAt after the press): queue — a basic swing pressed while such an
 // ability's clip is before its strike waits for that strike and then plays timed to its own blow (the sim is unchanged);
@@ -431,6 +460,10 @@ export const HAND_POSES = {
 // Two-hand IK (03 §6): reach limit (share of the arm's length), weight blend time (s), and whether code-built weapons
 // (an empty `grip2` from GRIP2) get it too — off: the live game keeps today's look until assembled two-handers ship.
 export const HAND_LAYER = { blend: 0.08, wristLock: 0.8, restComp: 1, shieldUpright: 1, ikReach: 0.98, ikBlend: 0.12, ikCodeBuilt: false };
+// shields turned about the forearm toward the champion's front, at most this many ° (per 'cls:spec'): the orc's round
+// shield is fitted on the forearm's outer side, so the sns takes (left forearm down-forward along the body) showed its
+// edge to the front (grip verify 2026-11-29). Upright poses only (faceShield).
+export const SHIELD_FACE = { 'warrior:protection': 75 };
 const FINGERS = ['index', 'middle', 'ring', 'pinky'], SPREAD_K = [1, 0, -0.5, -1]; // spread share, + = toward the thumb side
 const DEG = Math.PI / 180;
 // the hand pose an item asks for (an item entry of the GLB may name its own)
@@ -501,7 +534,27 @@ function poseAngles(p, J, out) {
   return out;
 }
 const _hq = new THREE.Quaternion(), _hr = new THREE.Quaternion(), _ha = [0, 0, 0];
+const _g2q = new THREE.Quaternion(), _g2v = new THREE.Vector3(); // (placeGrip2)
+const _gwP = new THREE.Quaternion(), _gwR = new THREE.Quaternion(), _gwT = new THREE.Quaternion(), _gwS = new THREE.Quaternion(), _gwW = new THREE.Quaternion(), _gwA = new THREE.Vector3(); // (turnGrips)
 const _sq = new THREE.Quaternion(), _sx = new THREE.Vector3(), _sy = new THREE.Vector3(), _sz = new THREE.Vector3(), _su = new THREE.Vector3(), _Z = new THREE.Vector3(0, 0, 1), _Yax = new THREE.Vector3(0, 1, 0);
+const _fq = new THREE.Quaternion(), _fa = new THREE.Vector3(), _ff = new THREE.Vector3(), _ft = new THREE.Vector3(), _fc = new THREE.Vector3(), _fp = new THREE.Vector3(); // (faceShield)
+// the manifest grip modes as turns of a weapon socket (grip_r / grip_l: +X the knuckles, +Y the haft toward the thumb,
+// +Z the palm axis): [z, y, x] °, turned about Z, then Y, then X; a value may also be such an array itself. 'rev' turns
+// the weapon over (it leaves the fist on the little-finger side), 'flip' turns it about the haft (only the edge turns
+// round), 'revflip' both (π about X: the head the other way, the edge as fitted), 'pinch' a wand along the index finger
+// (the Tripo wands are fitted like a hammer handle, 81–89° off — Phase 4 QA). Cached per value.
+const GRIP_DEG = { fist: [0, 0, 0], rev: [180, 0, 0], flip: [0, 180, 0], revflip: [180, 180, 0], pinch: [-90, 0, 0] }, _gripQ = new Map(), _Xax = new THREE.Vector3(1, 0, 0);
+function gripQuat(m) {
+  const key = Array.isArray(m) ? m.join(',') : String(m);
+  let q = _gripQ.get(key);
+  if (!q) {
+    const d = (Array.isArray(m) ? m : GRIP_DEG[m] || GRIP_DEG.fist).map(x => THREE.MathUtils.degToRad(+x || 0)), t = new THREE.Quaternion();
+    q = new THREE.Quaternion().setFromAxisAngle(_Z, d[0] || 0).multiply(t.setFromAxisAngle(_Yax, d[1] || 0)).multiply(t.setFromAxisAngle(_Xax, d[2] || 0));
+    _gripQ.set(key, q);
+  }
+  return q;
+}
+const _fwT = new THREE.Quaternion(), _fwB = new THREE.Quaternion(), _fwQ = new THREE.Quaternion(); // (fistWeapons in update)
 // two-hand IK scratch (no allocation per frame)
 const _iA = new THREE.Vector3(), _iB = new THREE.Vector3(), _iC = new THREE.Vector3(), _iT = new THREE.Vector3(), _iD = new THREE.Vector3(), _iP = new THREE.Vector3();
 const _iE = new THREE.Vector3(), _iW = new THREE.Vector3(), _iV = new THREE.Vector3(), _iV2 = new THREE.Vector3(), _iS = new THREE.Vector3(), _iS2 = new THREE.Vector3();
@@ -763,7 +816,7 @@ export class Character {
       if (/bow/i.test(w)) X.crossVectors(Y, f).normalize();               // a bow faces the target, square to the fingers
       const Z = new V().crossVectors(X, Y).normalize();
       const q = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(X, Y, Z));
-      wp.userData.idleQ = wp.quaternion.clone(); wp.userData.fistQ = q;
+      wp.userData.idleQ = wp.quaternion.clone(); wp.userData.fistQ = q; wp.userData.side = s;
       wp.userData.revQ = q.clone().multiply(new THREE.Quaternion().setFromAxisAngle(new V(0, 0, 1), Math.PI)); // turned over in the fist
       // 'palm': the shaft along the palm's normal — a bow held in a hand whose thumb points at the target stands upright
       const n = new V().crossVectors(f, Y).normalize(), px = new V().crossVectors(n, f).normalize();
@@ -867,12 +920,12 @@ export class Character {
     if (this.wristLock) this.layerSaved.push({ node: hl, q: hl.quaternion.clone() });
     // the shield's socket joint (no animation track): rolled about its face normal each frame, from its bind rotation
     const sn = shield && this.nodesLc.shield_l;
-    this.shieldUp = sn ? { node: sn, rest: sn.quaternion.clone() } : null;
-    // weapon sockets (grip_r / grip_l with a merged weapon): turned over in the fist for clips whose manifest grip is
-    // 'rev' (the blade leaves the fist on the little-finger side), blended, so the motions' hand roll fits the blade
+    this.shieldUp = sn ? { node: sn, rest: sn.quaternion.clone(), base: sn.quaternion.clone(), pos: sn.position.clone(), face: SHIELD_FACE[this.cls + ':' + this.spec] || 0, tw: null } : null;
+    // weapon sockets (grip_r / grip_l with a merged weapon): turned in the fist by the playing clips' manifest grip
+    // (gripMode / turnGrips), each by its own hand's value, blended, so the motions' hand roll fits the blade
     this.baseGrip = clipMeta(this.idle)?.grip || 'fist';
     this.gripTurn = ['grip_r', 'grip_l'].map(s => this.nodesLc[s]).filter(n => n && Object.entries(merged).some(([w, it]) => !SHIELDS.has(w) && !/tome|book|relic|orb|idol/i.test(it.name || w) && lc(it.socket || socketOf(w)) === lc(n.name)))
-      .map(n => ({ node: n, rest: n.quaternion.clone(), k: this.baseGrip === 'rev' ? 1 : 0 }));
+      .map(n => ({ node: n, rest: n.quaternion.clone(), side: /_l$/i.test(n.name) ? 'l' : 'r', off: null })); // off: the turn now (null: the first frame's, no blend in)
     this.hands = []; this.handWant = want; // want: each hand's item pose (the two-hand IK returns to it)
     for (const s of ['r', 'l']) {
       const rig = R[s]; if (!rig) continue;
@@ -897,10 +950,10 @@ export class Character {
   handLayer(dt, late = false) {
     for (const S of this.layerSaved) S.q.copy(S.node.quaternion); // the animation's own values (restored before the next mixer update)
     if (this.wristLock) this.wristLock.node.quaternion.slerp(this.wristLock.rest, HAND_LAYER.wristLock);
-    if (this.gripTurn?.length) this.turnGrips(dt);
+    if (this.gripTurn?.length) { this.turnGrips(dt); this.placeGrip2(this.fix?.slid || 0); }
     if (this.fix) this.fix.hand(dt); // two-handers: the run carry, the weapon moved into the left hand's reach (aimfix.js)
     if (this.ik) this.armIK(dt);
-    if (this.shieldUp) this.uprightShield();
+    if (this.shieldUp) this.uprightShield(dt);
     if (this.bow && !late) this.bow.update(dt); // a still pose (viewer): string → the right hand's nock, limbs, arrow (bow.js)
     if (this.gun && !late) this.gun.update(dt); // a still pose (viewer): an rf clip's stock on the shoulder (gun.js)
     if (this.fix && !late) this.fix.update(dt); // a still pose (viewer, tools): the aim / upright corrections (aimfix.js)
@@ -1058,32 +1111,93 @@ export class Character {
   // own guard) the shield would lie on its side. Roll it about its face normal so +Y points as close to world up as
   // the face allows: the face direction (what the shield covers) stays the forearm's. Fades out when the face points
   // up or down (no "up" left in the shield's plane).
-  // the grip a merged weapon needs now: the playing attack's manifest grip once it is mostly in, else the locomotion
-  // clip's, else the idle's (library clips carry none)
-  // a clip's manifest grip: 'fist' | 'rev' (turned over: the blade leaves the fist on the little-finger side) | 'flip'
-  // (turned about the haft: only the edge turns round), or per champion { default, 'warrior': 'fist', 'paladin:protection': 'rev' }
-  gripMode() {
-    const pick = v => (v && typeof v === 'object' ? v[this.cls + ':' + this.spec] ?? v[this.cls] ?? v.default ?? null : v);
-    const g = n => (n ? pick(clipMeta(n.split('|')[0])?.grip ?? null) : null), c = this.cur;
-    return (c && c.w > 0.5 && g(c.name)) || g(this.loco.name) || pick(this.baseGrip);
+  // the grip a merged weapon needs now: the playing attack's manifest grip once it is mostly in, else the cast pose's
+  // while it holds the arms, else the locomotion's arms clip's (<set>_run_up / _sprint_up: the legs clip that leads the
+  // locomotion carries none), else the locomotion clip's, else the idle's. A library clip (no manifest entry: a fallback
+  // ability action, the cast pose Spell_Simple_Idle_Loop) takes the stance idle entry's `gripLib` when it has one
+  // (th: 'fist', the old look), else it falls through like a clip without a grip.
+  // A clip's manifest grip, resolved per champion { default, 'warrior': …, 'paladin:protection': … }, then per hand
+  // { r, l } (a missing hand: 'fist'), then a mode or [z, y, x] ° (gripQuat). Returns the champion's value (turnGrips
+  // takes each hand's part). only: 'act' the playing action's own grip, 'prev' the grip of the action fading out under
+  // it (null: none), 'base' the grip without the action (turnGrips' blend).
+  gripMode(only = null) {
+    const pick = v => (v && typeof v === 'object' && !Array.isArray(v) && !('r' in v || 'l' in v) ? v[this.cls + ':' + this.spec] ?? v[this.cls] ?? v.default ?? null : v);
+    const lib = pick(clipMeta(this.idle)?.gripLib ?? null);
+    const g = n => { if (!n) return null; const m = clipMeta(n.split('|')[0]); return m ? pick(m.grip ?? null) : lib; };
+    const c = this.cur, up = this.lw?.get(this.loco.name)?.up;
+    const cast = this.castW > 0.5 ? this.castLoop || this.look.castPose || 'Spell_Simple_Idle_Loop' : null;
+    if (only === 'act') return c ? g(c.name) : null;
+    if (only === 'prev') { const p = this.prevAct; return p && p !== c && p.w > 0 ? g(p.name) : null; }
+    return (only !== 'base' && c && c.w > 0.5 && g(c.name)) || g(cast) || g(up) || g(this.loco.name) || pick(this.baseGrip);
   }
-  // the grip modes as turns of the socket joint: 'rev' π about the palm axis (Z), 'pinch' −π/2 about it (a wand along
-  // the index finger: the Tripo wands are fitted like a hammer handle, 81–89° off — Phase 4 QA), 'flip' π about the haft
-  // (Y: only the edge turns round); blended over 0.12 s
+  // each socket turned to its hand's grip (gripQuat), at π per 0.12 s, the shortest way round (rev → pinch turns 90°,
+  // not 270°). While the playing action blends in or out its grip turns with the blend weight instead, from the grip
+  // it blends over (the action fading out under it, else the locomotion's), so the grip's turn and the wrist's own
+  // turn into the take run together and cancel (the th takes hold the axe opposite to th_idle, 'flip' vs 'revflip':
+  // a half turn that swung the head down to the floor and back for 0.1 s at every swing). The way round is the one
+  // that moves the weapon least in the world since the last frame (picked on the blend's first frame, kept for it).
   turnGrips(dt) {
-    const mode = this.gripMode(), tz = mode === 'rev' ? Math.PI : mode === 'pinch' ? -Math.PI / 2 : 0, ty = mode === 'flip' ? Math.PI : 0;
-    const step = (Math.max(dt, 0) / 0.12) * Math.PI;
+    const c = this.cur, act = c && c.w > 0 && c.w < 1 ? this.gripMode('act') : null;
+    const v = this.gripMode(), from = act && (this.gripMode('prev') || this.gripMode('base'));
+    const step = (Math.max(dt, 0) / 0.12) * Math.PI, side = (x, s) => gripQuat(x && typeof x === 'object' && !Array.isArray(x) ? x[s] ?? 'fist' : x);
     for (const G of this.gripTurn) {
-      if (G.az === undefined) { G.az = (G.k || 0) * Math.PI; G.ay = 0; }
-      G.az += Math.max(-step, Math.min(step, tz - G.az)); G.ay += Math.max(-step, Math.min(step, ty - G.ay));
-      G.k = G.az / Math.PI; // (rev share, read elsewhere)
-      G.node.quaternion.copy(G.rest);
-      if (G.az) G.node.quaternion.multiply(_hr.setFromAxisAngle(_Z, G.az));
-      if (G.ay) G.node.quaternion.multiply(_hr.setFromAxisAngle(_Yax, G.ay));
+      const par = G.node.parent; par.updateWorldMatrix(true, false); par.getWorldQuaternion(_gwP);
+      if (act) {
+        const F = side(from, G.side), rel = _gwR.copy(F).invert().multiply(side(act, G.side));
+        if (rel.w < 0) rel.set(-rel.x, -rel.y, -rel.z, -rel.w);
+        const ang = 2 * Math.acos(Math.min(1, rel.w)), ax = _gwA.set(rel.x, rel.y, rel.z);
+        if (ax.lengthSq() < 1e-10) G.off = (G.off || new THREE.Quaternion()).copy(F); // the same grip
+        else {
+          ax.normalize();
+          if (G.wayOf !== c) { // +1: the short way, -1: the long way round the same axis
+            G.wayOf = c; G.way = 1;
+            if (G.last) { const d = s => _gwT.copy(F).multiply(_gwS.setFromAxisAngle(ax, (s > 0 ? ang : ang - 2 * Math.PI) * c.w)).premultiply(_gwW.copy(_gwP).multiply(G.rest)).angleTo(G.last); G.way = d(1) <= d(-1) ? 1 : -1; }
+          }
+          G.off = (G.off || new THREE.Quaternion()).copy(F).multiply(_gwS.setFromAxisAngle(ax, (G.way > 0 ? ang : ang - 2 * Math.PI) * c.w));
+        }
+      } else {
+        const T = side(v, G.side);
+        if (!G.off) G.off = T.clone(); else G.off.rotateTowards(T, step);
+      }
+      G.node.quaternion.copy(G.rest).multiply(G.off);
+      (G.last ||= new THREE.Quaternion()).copy(_gwP).multiply(G.node.quaternion); // the socket's world turn (the next blend's way)
     }
   }
-  uprightShield() {
+  // the two-hand IK's grip2 (a marker on grip_r: the left fist's place on the haft) after the grip turn. A grip that
+  // turns the haft end for end ('rev', 'revflip', an angle past 90°) would carry it past the pommel, 30–90 cm beyond
+  // the left arm (th_idle); it is placed with the turn undone instead — where the clip's left hand is, on the same haft
+  // line, between the right fist and the head now. s: m the aimfix twoHand layer slides it up the haft
+  placeGrip2(s = 0) {
+    const K = this.ik, T = K && K.target, G = T && this.gripTurn?.find(x => x.node === T.parent); if (!G) return;
+    const u = T.userData; if (!u.g2p) { u.g2p = T.position.clone(); u.g2q = T.quaternion.clone(); }
+    _g2q.copy(G.rest).invert().multiply(G.node.quaternion);              // the grip's turn (socket frame)
+    T.position.copy(u.g2p); T.quaternion.copy(u.g2q);
+    if (_g2v.set(0, 1, 0).applyQuaternion(_g2q).y < 0) { _g2q.invert(); T.position.applyQuaternion(_g2q); T.quaternion.premultiply(_g2q); }
+    if (s) { G.node.updateWorldMatrix(true, false); _g2v.setFromMatrixScale(G.node.matrixWorld); T.position.y += s / (_g2v.y || 1); }
+  }
+  // SHIELD_FACE: the shield turned about its forearm (the socket's parent's +Y) so that its face (+Z) comes as close to
+  // the champion's forward as the limit allows; S.rest then carries the turn into the roll below. Fades out while the
+  // forearm points at the front (no way round left) and while the body is not upright (falling, lying: the face would
+  // turn into the body or the floor); eased at 12/s, set at once on the first frame.
+  faceShield(dt) {
+    const S = this.shieldUp, pel = this.nodesLc.pelvis, nk = this.nodesLc.neck_01 || this.nodesLc.head;
+    S.node.parent.getWorldQuaternion(_fq); _fa.set(0, 1, 0).applyQuaternion(_fq);  // the forearm
+    _ff.set(0, 0, 1).applyQuaternion(_fq.multiply(S.base));                         // the face, unturned
+    this.body.getWorldQuaternion(_fq); _ft.set(0, 0, 1).applyQuaternion(_fq);       // the champion's forward
+    _ff.addScaledVector(_fa, -_ff.dot(_fa)); _ft.addScaledVector(_fa, -_ft.dot(_fa));
+    const up = pel && nk ? _fp.setFromMatrixPosition(nk.matrixWorld).sub(_fc.setFromMatrixPosition(pel.matrixWorld)).normalize().y : 1;
+    let deg = 0;
+    if (_ft.lengthSq() > 1e-4 && _ff.lengthSq() > 1e-4) {
+      const th = Math.atan2(_fc.crossVectors(_fa, _ff).dot(_ft), _ff.dot(_ft)) / DEG;
+      deg = Math.max(-S.face, Math.min(S.face, th)) * THREE.MathUtils.smoothstep(_ft.length(), 0.2, 0.5) * THREE.MathUtils.smoothstep(up, 0.55, 0.8);
+    }
+    S.tw = S.tw == null ? deg : S.tw + (deg - S.tw) * Math.min(1, Math.max(dt, 0) * 12);
+    _fq.setFromAxisAngle(_Yax, S.tw * DEG);
+    S.rest.copy(_fq).multiply(S.base); S.node.position.copy(S.pos).applyQuaternion(_fq);
+  }
+  uprightShield(dt = 0) {
     const S = this.shieldUp, n = S.node, k = HAND_LAYER.shieldUpright;
+    if (S.face) this.faceShield(dt);
     if (!(k > 0) || !n.parent) { n.quaternion.copy(S.rest); return; }
     n.parent.getWorldQuaternion(_sq).multiply(S.rest);                 // the shield's world rotation, unrolled
     _sz.set(0, 0, 1).applyQuaternion(_sq); _sy.set(0, 1, 0).applyQuaternion(_sq);
@@ -1348,7 +1462,7 @@ export class Character {
 
   // strength: 2 = a crit (today's knockback); info (world.js): { back, heavy, crit, tick }
   hit(strength = 1, info = null) {
-    if (this.deadT > 0) return;
+    if (this.deadT > 0 || this.iced) return; // iced (Freezing Trap): no flinch clip, no jolt — the pose holds
     if (info && info.tick) return; // DoT / HoT / zone ticks: no body reaction (05 §6)
     if (this.form) this.form.hit(strength); // the form flinches too (additive, also during its attacks)
     this.hitT = 0.3; this.hitBig = strength >= 2 ? 1 : 0;
@@ -1412,6 +1526,7 @@ export class Character {
     // frozen solid (Freezing Trap, 05 §4.2 cm_frozen): no clip — the pose holds where it is; a frost root holds the legs
     const frozen = !dying && buffNamed(buffs, FROZEN_SOLID);
     if (frozen) dt = 0;
+    this.iced = frozen; // (hit(): the block of ice holds the pose)
     const legsFrozen = !dying && !frozen && buffNamed(buffs, FROZEN_ROOT, 'root');
     // death (05 §6): every other action stops on the first dead frame and deadT runs (no flinch overlays the fall)
     if (dying) { if (!(this.deadT > 0)) this.die(); this.deadT += Math.max(dt, 1e-4); }
@@ -1452,7 +1567,7 @@ export class Character {
     const ccp = dying || frozen ? null : this.ccPose(dt, st, buffs);
 
     // ---- choose the locomotion / pose clips
-    const set = this.liveSet, upStance = set ? this.idle : null;
+    const set = this.liveSet, upStance = set || this.look.carry ? this.idle : null; // (look.carry: the look's idle arms)
     // stealthed (Fade): the stance's sneak idle / crouch walk once they ship (dg_stealth_idle / _walk)
     const sneak = set && buffs.some(b => b.type === 'stealth') ? this.X(set + '_stealth_idle') : null, sneakW = sneak && this.X(set + '_stealth_walk');
     let P;
@@ -1462,7 +1577,7 @@ export class Character {
     else if (st.defeat && this.X('cm_defeat')) P = { members: [[this.X('cm_defeat'), 1, 1]], once: true, fade: 0.3 };
     else if (st.tempest) { const w = this.whirl(buffs); P = w ? { members: [[w, 1, 1]], fade: 0.12 } : { members: [['Sword_Regular_Combo', 1, 1.6]] }; }
     else if (this.tr) P = { members: [[this.tr.name, 1, 1]], once: true, fade: 0.08, up: clipMeta(this.tr.name)?.layer === 'lower' ? upStance : null };
-    else if (air) { const ja = this.R('cm_jump_air'), fa = this.R('cm_fall'), n = (this.airT >= FALL_AFTER && fa) || ja || fa; P = n ? { members: [[n, 1, 1]], fade: 0.15, up: upStance } : { members: [['Jump_Loop', 1, 1]] }; }
+    else if (air) { const ja = this.R('cm_jump_air'), fa = this.R('cm_fall'), n = (this.airT >= FALL_AFTER && fa) || ja || fa; P = n ? { members: [[n, 1, 1]], fade: 0.15, up: upStance } : { members: [['Jump_Loop', 1, 1]], up: set ? null : upStance }; }
     else if (speed > 0.08) P = sneakW ? { members: [[sneakW, 1, this.strideRate(sneakW, st.v) ?? Math.max(0.55, speed)]], up: sneak } : this.movePose(st, speed);
     else if (st.casting) P = { members: [[this.castLoop || this.look.castPose || 'Spell_Simple_Idle_Loop', 1, 1]] };
     else P = { members: [[sneak || this.idle, 1, 1]] };
@@ -1531,7 +1646,7 @@ export class Character {
         const a = this.actions[e.name + ':' + part]; if (!a) continue;
         if (e.sync) { a.timeScale = 0; a.time = this.phase * d; } else a.timeScale = part === 'lower' && legsFrozen ? 0 : e.rate;
       }
-      if (e.up && clipMeta(e.up)?.layer === 'upper') {
+      if (e.up && clipMeta(e.up.split('|')[0])?.layer === 'upper') {
         const ua = this.actions[e.up + ':upper'], lo = this.actions[e.name + ':lower'];
         if (ua && lo) { ua.timeScale = 0; const u = lo.time / d; ua.time = (u - Math.floor(u)) * this.clip(e.up).full.duration; }
       }
@@ -1549,15 +1664,27 @@ export class Character {
     for (const e of this.lw.values()) { const g = this.groundCurve(e.name); if (g) lift += (e.w / sum) * this.liftAt(g, this.actions[e.name + ':lower']?.time || 0); }
     if (C && (C.legs || stillFull)) { const g = this.groundCurve(C.id); if (g) lift += actW * this.liftAt(g, C.a.time); }
     this.groundLift = lift;
-    // weapons turn into the fist grip while a Tripo attack plays (see fistWeapons)
+    // weapons turn in the fist (see fistWeapons) by the grip of the clips that move the arms: the locomotion clips' (a
+    // stance's / carry's arms over the legs: that clip's), blended by their weights, then the action fading in (or out) over
+    // them. A clip's grip: the look's own (clipGrip: library clips too), else its manifest grip (per champion), else
+    // attacks.json's, else 'fist' for a Tripo clip and the idle hold for a library one; per hand { r, l } (a missing hand:
+    // 'fist'); 'idle', 'palm', 'palmRev', or a manifest mode / [z, y, x] ° turned from the fist grip (gripQuat, as on a
+    // socket: 'rev' is the old revQ). The weapon turns toward it at most π per 0.12 s (as turnGrips): a clip change never
+    // flips the blade through the body in one frame.
     if (this.fistWeapons) {
-      // the attack that is fading in (or the one fading out) decides the grip; 'idle' clips keep the idle hold
-      const gripOf = x => { const id = x && x.name.split('|')[0]; return id && CLIPS[id]?.src === 'tripo' ? (clipMeta(id)?.grip ?? ATTACK_ANIMS[id]?.grip) || 'fist' : null; };
-      const a = gripOf(C) ? C : gripOf(this.prevAct) ? this.prevAct : null, mode = gripOf(a);
-      const lm = gripOf({ name: this.loco.name }), same = lm && lm !== 'idle' && (!a || mode === lm);
-      const g = same ? 1 : !a || mode === 'idle' ? 0 : a === C ? actW : a.w;
-      const key = { rev: 'revQ', palm: 'palmQ', palmRev: 'palmRevQ' }[same ? lm : mode] || 'fistQ';
-      for (const wp of this.fistWeapons) wp.quaternion.slerpQuaternions(wp.userData.idleQ, wp.userData[key] || wp.userData.fistQ, g);
+      const who = v => (v && typeof v === 'object' && !Array.isArray(v) && !('r' in v || 'l' in v) ? v[this.cls + ':' + this.spec] ?? v[this.cls] ?? v.default ?? null : v);
+      const gripOf = n => { const id = n && n.split('|')[0]; if (!id) return null; const own = this.look.clipGrip?.[id]; if (own !== undefined) return own; return CLIPS[id]?.src === 'tripo' ? who(clipMeta(id)?.grip ?? ATTACK_ANIMS[id]?.grip ?? null) || 'fist' : null; };
+      const a = gripOf(C?.name) ? C : gripOf(this.prevAct?.name) ? this.prevAct : null, am = a && gripOf(a.name), aw = a === C ? actW : a ? a.w : 0;
+      const step = (Math.max(dt, 0) / 0.12) * Math.PI;
+      for (const wp of this.fistWeapons) {
+        const U = wp.userData, T = (m, q) => { const h = m && typeof m === 'object' && !Array.isArray(m) ? m[U.side] ?? 'fist' : m; return q.copy(!h || h === 'idle' ? U.idleQ : h === 'palm' ? U.palmQ : h === 'palmRev' ? U.palmRevQ : _fwT.copy(U.fistQ).multiply(gripQuat(h))); };
+        let acc = 0;
+        for (const e of this.lw.values()) { if (!(e.w > 0)) continue; T(gripOf(e.up || e.name), _fwB); acc += e.w; if (acc === e.w) _fwQ.copy(_fwB); else _fwQ.slerp(_fwB, e.w / acc); }
+        if (!acc) _fwQ.copy(U.idleQ);
+        if (am) _fwQ.slerp(T(am, _fwB), aw);
+        else if (this.adds) for (const s of this.adds) { const g = s.w > 0 && this.look.clipGrip?.[s.a.getClip().name.replace(/_U$/, '')]; if (g) _fwQ.slerp(T(g, _fwB), s.w); } // an additive jolt's own grip (the look's only), by its weight
+        wp.quaternion.rotateTowards(_fwQ, step);
+      }
     }
     // hand layer (assembled champions: fingers on the merged items, shield wrist lock; two-hand IK): after the weapons'
     // turn in the fist above, so the IK reads grip2 where the weapon is this frame
@@ -1570,7 +1697,8 @@ export class Character {
     // stun / disorient: today's procedural daze, unless their own clip plays (or the trap holds the pose)
     if (st.stunned && !dying && !frozen && cck !== 'kd' && cck !== 'stun') { this.addRot(b.Head, 0.45 + Math.sin(this.time * 3) * 0.12, 0, Math.sin(this.time * 2) * 0.2); this.addRot(b.spine_03, 0.25, 0, 0); }
     if (st.disoriented && !dying && !frozen && cck !== 'dis') { this.addRot(b.Head, -0.2, Math.sin(this.time * 2.4) * 0.5, 0); this.addRot(b.spine_02, 0, Math.sin(this.time * 2.4) * 0.25, 0); }
-    if (this.hitT > 0) { this.hitT -= dt; const k = Math.max(0, this.hitT / 0.3); this.addRot(b.spine_02, -0.25 * k * (1 + this.hitBig), 0, 0); }
+    // (frozen: dt is 0 — the jolt would add up on the held pose every frame)
+    if (this.hitT > 0 && !frozen) { this.hitT -= dt; const k = Math.max(0, this.hitT / 0.3); this.addRot(b.spine_02, -0.25 * k * (1 + this.hitBig), 0, 0); }
     if (st.casting && b.hand_r) { this.addRot(b.spine_03, -0.05, 0, 0); }
     // orcs, trolls, undead and bull-folk lean into the world; the head stays level. Jungle trolls stoop the most:
     // a deep rounded back, head thrust forward and a loose crouch in the knees.
@@ -1614,9 +1742,13 @@ export class Character {
   // play over the legs once they ship.
   movePose(st, speed) {
     const set = this.liveSet, v = st.v, walkLook = !!this.look.walk;
-    const run = this.look.walk || resolveClip('cm_run', has, new Set(), this.on) || 'Jog_Fwd_Loop';
-    const runUp = set ? this.X(set + '_run_up') : null, sprUp = set ? this.X(set + '_sprint_up') : null;
     const wk = !walkLook && this.X('cm_walk'), spr = !walkLook && this.X('cm_sprint');
+    // the run's legs: the long-stride take (cm_sprint, 2.92 m a loop) — cm_run's 1.89 m stride turned the legs at
+    // 7 steps / s at a class's run speed (6.8–7.8 m/s); cm_run stays for a champion without it
+    const run = this.look.walk || spr || resolveClip('cm_run', has, new Set(), this.on) || 'Jog_Fwd_Loop';
+    // (a clip with manifest offL keeps the shield / tome / relic arm in guard, as the attacks do: '<clip>|offL')
+    const offUp = n => (n && this.offHand && clipMeta(n)?.offL ? n + '|offL' : n);
+    const runUp = set ? offUp(this.X(set + '_run_up')) : this.look.carry ? this.idle : null, sprUp = set ? offUp(this.X(set + '_sprint_up')) : null;
     const a = Math.abs(st.moveAng || 0), ahead = a < Math.PI / 3, sprinting = speed > SPRINT_ABOVE;
     const rateOf = n => this.strideRate(n, v) ?? Math.max(0.55, speed);
     const sL = !walkLook && this.X('cm_strafe_l'), sR = sL && this.X('cm_strafe_r'), bk = sR && this.X('cm_run_back');
@@ -1625,21 +1757,21 @@ export class Character {
       const D = Math.PI / 6, k = x => Math.max(0, Math.min(1, x));
       const wf = a <= 2 * D ? 1 - k((a - D) / D) : 0, wb = a >= 4 * D ? k((a - 4 * D) / D) : 0, ws = 1 - wf - wb;
       const f = sprinting && spr ? spr : speed < WALK_BELOW && wk ? wk : run, side = (st.moveAng || 0) > 0 ? sL : sR;
-      const members = [[f, wf, rateOf(f)], [side, ws, rateOf(side)], [bk, wb, rateOf(bk)]].filter(m => m[1] > 1e-3);
-      return { members, sync: true, up: f === wk ? upOrNull(set && this.idle) : (f === spr && sprUp) || runUp || null };
+      const members = [[f, wf, sprinting && f === spr ? this.strideRate(f, v, SPRINT_RATE_MAX) ?? speed / 1.3 : rateOf(f)], [side, ws, rateOf(side)], [bk, wb, rateOf(bk)]].filter(m => m[1] > 1e-3);
+      return { members, sync: true, up: f === wk ? upOrNull((set || this.look.carry) && this.idle) : (sprinting && sprUp) || runUp || null };
     }
     this.dirSet = false;
-    if (sprinting) return spr && ahead ? { members: [[spr, 1, this.strideRate(spr, v) ?? speed / 1.3]], up: sprUp || runUp || null } : { members: [['Sprint_Loop', 1, speed / 1.3]], up: sprUp || runUp || null };
-    if (wk && speed < WALK_BELOW && !st.back && ahead) return { members: [[wk, 1, rateOf(wk)]], up: upOrNull(set && this.idle) };
+    if (sprinting) return spr && ahead ? { members: [[spr, 1, this.strideRate(spr, v, SPRINT_RATE_MAX) ?? speed / 1.3]], up: sprUp || runUp || null } : { members: [['Sprint_Loop', 1, speed / 1.3]], up: sprUp || runUp || null };
+    if (wk && speed < WALK_BELOW && !st.back && ahead) return { members: [[wk, 1, rateOf(wk)]], up: upOrNull((set || this.look.carry) && this.idle) };
     const sr = this.strideRate(run, v);
     return { members: [[run, 1, (sr ?? Math.max(0.55, speed)) * (st.back ? -0.85 : 1)]], up: runUp || null };
   }
   // a manifest run clip's playback rate = ground speed / (stride × height / 1.95) (the feet don't slide; capped: a
   // short-strided clip on a fast champion would spin its legs, it slides a little instead); null: no stride / speed
-  strideRate(name, v) {
+  strideRate(name, v, max = RUN_RATE_MAX) {
     const rm = clipMeta(name); if (!rm?.stride || !v) return null;
     const h = 1.865 * (this.look.scale || 1) * (RACE_HEIGHT[this.race] || 1);
-    return Math.min(RUN_RATE_MAX, Math.max(0.55, v * this.clip(name).full.duration / (rm.stride * h / 1.95)));
+    return Math.min(max, Math.max(0.55, v * this.clip(name).full.duration / (rm.stride * h / 1.95)));
   }
   // the spin clip of the tempest buff's ability (Steel Tempest / Bladestorm: `abilities[id].loop`), null until it ships
   whirl(buffs) {
@@ -1673,7 +1805,7 @@ export class Character {
       const A = this.X('cm_stun_start'), L = this.X('cm_stun_loop'); if (!A && !L) return null;
       P = A && (S.t < len(A) || !L) ? once(A, 0.08) : loop(L, 0.1);
     } else if (kind === 'dis') { const L = this.R('cm_disorient_loop'); if (!L) return null; P = loop(L, 0.15); }
-    else { const L = this.X('cm_root_struggle'); if (!L) return null; P = { ...loop(L, 0.15), up: upOrNull(this.liveSet && this.idle) }; }
+    else { const L = this.X('cm_root_struggle'); if (!L) return null; P = { ...loop(L, 0.15), up: upOrNull((this.liveSet || this.look.carry) && this.idle) }; }
     if (!S.acted && kind !== 'root') { S.acted = true; this.endAction(); }
     P.cc = kind;
     return P;

@@ -1070,7 +1070,7 @@ function handleEvents(evs, view) {
         if (shown) P.castSnd = null; else audio.play(CAST_SOUND[ab?.school] || 'cast_arcane', pos(ev.id));
         break; }
       case 'auto': {
-        world.onAuto(ev.id, ev.hit); // ev.hit: s until the melee blow lands (the swing animation is lined up with it)
+        world.onAuto(ev.id, ev.hit, ev.ranged && ev.dx !== undefined ? Math.atan2(ev.dx, ev.dz) : undefined); // ev.hit: s until the melee blow lands (the swing animation is lined up with it); a ranged one: its aim's yaw
         const c = F[ev.id].cls;
         audio.play(ev.ranged ? 'auto_' + c : c === 'rogue' ? 'dagger' : 'swing', pos(ev.id));
         break; }
