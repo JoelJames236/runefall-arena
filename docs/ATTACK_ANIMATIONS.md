@@ -293,6 +293,12 @@ left out with the clip field `off: true` (its fallback plays). `?sets=off` / `?s
 Left for new takes: th_execute lands 20–60° right of the target, th_victory hunched, th_windup_loop / dw_cross /
 dw_double / dw_clash never made (library clips play), sns_atk_1 ends tip-down ~0.35 s.
 
+**The two-hander's ready hold (2026-11-29).** The th_idle takes hold the weapon short (the right fist high on the
+haft, the left 17 cm above it) with the arms crossed; no grip fixes that. js/render/twohand.js (`TWOHAND`) puts the
+standing th champion in a two-handed guard by IK instead: the right fist low by the pommel in front of the right hip
+(the weapon slides up through it), the left fist higher up the haft, the haft rising to the upper left, the head above
+the left shoulder. It blends out (0.12 s) for any action, the run, casts, stuns and death.
+
 **The run (2026-11-29).** cm_run's stride (1.89 m a loop) turned the legs at 7 steps / s at the classes' run speeds
 (6.8–7.8 m/s). The run plays the long-stride take cm_sprint (2.92 m) with the rate capped at 1.3 (≈ 4 steps / s, the
 feet slide a little above it); a sprint may go to 1.7 (heroes.js `RUN_RATE_MAX`, `SPRINT_RATE_MAX`).

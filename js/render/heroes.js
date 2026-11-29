@@ -20,6 +20,7 @@ import { preloadCreatures } from './creatures.js';
 import { loadAttackAnims, ANIM_CLIPS, RAW_CLIPS, ATTACK_ANIMS, animSource, loadManifest, MANIFEST, MANIFEST_CLIPS, MANIFEST_RAW, clipMeta, clipSource, attacksFor, idleFor, resolveClip, abilityEntry, setOf, setIsOn, clipOn } from './attack-anims.js';
 import { BowRig, bowEvents } from './bow.js';
 import { GunAim, gunEvents } from './gun.js';
+import { TwoHandReady } from './twohand.js';
 import { AimFix } from './aimfix.js';
 export { ANIM_CLIPS }; // for the test harness (cut times)
 import { validSpec } from '../data/classes.js';
@@ -743,6 +744,7 @@ export class Character {
     if (this.assembled) this.setupHands(wlook, merged);
     if (this.assembled) this.bow = BowRig.from(this); // a rigged bow in the skin: string, limbs and arrow follow the draw (bow.js)
     this.setupIK(merged);
+    if (this.assembled) this.th2 = TwoHandReady.from(this); // a two-hander's ready hold while standing (twohand.js; reads the IK's grip2)
     if (this.assembled) this.gun = GunAim.from(this); // a gun in the skin (the Sharpshooter's blunderbuss): shouldered and fired (gun.js; reads the IK's grip2)
     if (this.assembled) this.fix = AimFix.from(this); // the correction layer over the AI clips (aimfix.js: aim, two-hand grip, carries, look-at, cast strain)
     // class armor, fitted to this body in the same rest pose
@@ -1714,6 +1716,8 @@ export class Character {
     // the correction layer (aimfix.js): cast strain, the aimed item / staff upright / staff carry, look-at — on the final
     // spine, before the bow / gun (their own head and chest turns win while they draw / aim)
     if (this.fix) this.fix.update(dt, st);
+    // a two-hander standing (twohand.js): both hands on the haft in guard, the right fist low by the pommel
+    if (this.th2) this.th2.update(dt, st);
     // a rigged bow (bow.js): the draw — procedural (chest side-on, both arms by IK, aimed on the final spine after the
     // hunch and strafe yaw above) or a clip's own — then the string, limbs and arrow; picks the right hand's pose
     if (this.bow) this.bow.update(dt, st);
