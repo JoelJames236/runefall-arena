@@ -5,8 +5,9 @@
 //         bg       — the 5v5 flag battleground (Thornwater Gorge): you + 4 bots vs 5 bots (offline)
 //         host     — you host a room (1v1, 2v2 or the 5v5 battleground; empty slots can be bots); authoritative sim
 //         guest    — you joined a room; inputs go to the host, state comes back as snapshots
-import { World } from './render/world.js';
-import { loadHeroAssets, preloadChampions } from './render/heroes.js';
+import { World, menuChampionKeys } from './render/world.js';
+import { startHeroes, ensureChampions, preloadChampions } from './render/heroes.js';
+import { setBusy } from './render/modelstore.js';
 import { HUD, iconHTML, emblemStyle } from './ui/hud.js';
 import { Input, DEFAULT_BINDS, RESERVED_KEYS, keyLabel } from './input.js';
 import { Audio, AB_SOUND, HIT_SOUND, CAST_SOUND } from './audio.js';
@@ -131,7 +132,8 @@ if (joinParam) $('loadmsg').textContent = `You have been invited to a match (roo
 let assetsReady = false;
 const inviteMsg = $('loadmsg').textContent;
 $('splash').querySelector('.enter').style.visibility = 'hidden';
-loadHeroAssets(p => { if (!assetsReady) $('loadmsg').textContent = `Summoning the champions… ${Math.round(p * 100)}%`; })
+ensureChampions(menuChampionKeys({ cls: S.myCls, spec: S.mySpecs[S.myCls] })); // your champion and the menu's: their downloads start with the page
+startHeroes(p => { if (!assetsReady) $('loadmsg').textContent = `Summoning the champions… ${Math.round(p * 100)}%`; })
   .catch(e => console.warn('Champion assets failed to load, using fallback models', e))
   .then(() => world.arena.ready)
   .catch(() => {})
@@ -733,6 +735,7 @@ function startMatch(roster, mode, myId, bg = false) {
     if (S.local === null || mode !== 'guest') S.local = null;
   }
   world.setFighters(roster, myId);
+  if (!offlineMode(mode)) setBusy('online'); // no background downloads on the line the match runs over
   const v = currentView();
   hud.setBg(bg ? { caps: FLAG_RULES.caps } : null);
   hud.setup(v.fighters, myId);

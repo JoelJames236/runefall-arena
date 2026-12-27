@@ -41,14 +41,14 @@ export class WeaponTrails {
   // every frame from the world: which character fighter `id` is, whether it is drawn, whether a whirl holds the trail on
   track(id, ch, visible, hold) {
     const s = this.state(id);
-    if (s.ch !== ch) this.bind(s, ch);
+    if (s.ch !== ch || s.built !== ch?.built) this.bind(s, ch); // (built: its model arrived late, new weapons)
     s.visible = visible && !!ch && ch.body?.visible !== false;
     if (hold && s.nh) this.arm(id, 0.15); // keeps the current colour
   }
 
   bind(s, ch) {
     for (const h of s.hands) { if (h.slot >= 0) this.R.free(h.slot); h.slot = -1; h.tip = h.base = h.grip = null; h.n = 0; h.shown = false; }
-    s.ch = ch; s.nh = 0; s.assembled = false; s.armUntil = -1;
+    s.ch = ch; s.built = ch?.built; s.nh = 0; s.assembled = false; s.armUntil = -1;
     if (!ch) return;
     const W = ch.weapons || {};
     for (const tip of [ch.tipR, ch.tipL]) {

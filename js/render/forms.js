@@ -14,7 +14,8 @@
 // the hit flash on every material as an additive uFlash term, so materials with a glow of their own keep it.
 import * as THREE from 'three';
 import { makeBeast } from './beasts.js';
-import { makeCreature } from './creatures.js';
+import { makeCreature, creatureState } from './creatures.js';
+import { request, motes } from './modelstore.js';
 import { MANIFEST, MANIFEST_CLIPS, clipMeta, resolveClip } from './attack-anims.js';
 
 const HITSTOP = 0.06;      // Character.update's hit-stop time scale: the form holds on the blow like the body does
@@ -352,10 +353,14 @@ function makeTree() {
 export function makeFormModel(form) {
   const root = new THREE.Group();
   let m = null, gen = false;
+  // its model is still on its way: an empty stand-in until it comes (FormController.refresh; the druid shows motes)
+  const state = form === 'tree' ? 'ready' : creatureState(form === 'bear' ? 'bear' : 'cat');
+  if (state !== 'ready') request(form === 'bear' ? 'bear' : 'cat'); // (now, or once more after it was given up on)
+  if (state === 'pending') return { root, kind: form, rig: null, body: null, update() {}, generated: false, state, dispose() {} };
   if (form === 'tree') m = makeTree();
   else { m = makeCreature(form === 'bear' ? 'bear' : 'cat'); gen = !!m; if (!m) m = makeBeast(form === 'bear' ? 'bear' : 'cat'); }
   root.add(m.root);
-  return { root, kind: form, rig: m.rig, body: m.body || null, update: m.update, generated: gen,
+  return { root, kind: form, rig: m.rig, body: m.body || null, update: m.update, generated: gen, state,
     dispose() { m.dispose?.(); if (!gen && form !== 'tree') root.traverse(o => { if (o.isMesh) o.material.dispose(); }); } }; // the beast's materials are its own
 }
 
@@ -436,6 +441,9 @@ export class FormController {
     if (want !== this.want) this.request(want, st);
     if (this.outT >= 0 && (this.outT += dt) >= MOTION.tr_shift_out.L) this.cover(st);
     if (this.swapT >= 0 && (this.swapT += dt) >= SWAP_HIDE) this.show();
+    const M = this.model;
+    if (M && M.state !== 'ready' && creatureState(M.kind) !== M.state) this.refresh();
+    else if (M && M.state === 'pending' && st.vfx && !st.dead && this.ch.opacity > 0.9) { const p = this.ch.root.position; motes(st.vfx, p.x, p.y, p.z, 0xff9a3a, dt); }
     // hit flash: the champion's curve (Character.update), on this form's own uniform
     if (this.flashK > 0) { this.flashK = Math.max(0, this.flashK - dt * 5.5); const k = this.flashK * this.flashK * 0.42; this.flashU.value.setRGB(k, k * 0.82, k * 0.62); }
     // animation time: hit-stop slows the form with the body, frozen (Freezing Trap) holds the pose
@@ -461,16 +469,26 @@ export class FormController {
       vfx.smokeBurst(p.x, p.y + 0.5, p.z, 0x3a5a2a, 6, 2, 0.5, 0.9, 0.35);
     }
     if (this.next) { this.dropModel(this.next); this.next = null; }
-    if (this.want) { // built now, shown at +SWAP_HIDE
-      const m = makeFormModel(this.want);
-      m.mats = prepMaterials(m.root, this.flashU); applyOpacity(m.mats, this.ch.opacity);
-      m.hind = [];
-      const R = m.rig;
-      if (R && R.legs && R.pelvis) for (const k of ['BL', 'BR']) { const b = R.legs[k] && R.legs[k].up; for (let o = b && b.parent; o; o = o.parent) if (o === R.pelvis) { m.hind.push(b); break; } }
-      m.root.visible = false; this.ch.root.add(m.root);
-      this.next = m;
-    }
+    if (this.want) this.next = this.make(this.want); // built now, shown at +SWAP_HIDE
   }
+  make(form) {
+    const m = makeFormModel(form);
+    m.mats = prepMaterials(m.root, this.flashU); applyOpacity(m.mats, this.ch.opacity);
+    m.hind = [];
+    const R = m.rig;
+    if (R && R.legs && R.pelvis) for (const k of ['BL', 'BR']) { const b = R.legs[k] && R.legs[k].up; for (let o = b && b.parent; o; o = o.parent) if (o === R.pelvis) { m.hind.push(b); break; } }
+    m.root.visible = false; this.ch.root.add(m.root);
+    return m;
+  }
+  // the form's model arrived (or was given up on: the code-built beast) while the form is out: it steps in where it
+  // stands, without a burst; the running action goes on
+  refresh() {
+    this.dropModel(this.model);
+    this.model = this.make(this.key); this.model.root.visible = true;
+    this.clips = this.clipLayer();
+  }
+  // Phase 5 clips: a clip layer only when one of this form's clips has loaded and the model has a skeleton
+  clipLayer() { return this.model.body && stateIds(FORM[this.key]).some(id => resolveClip(id, NO_LIB)) ? new ClipLayer(this.model.body) : null; }
   show() {
     this.swapT = -1;
     if (this.model) this.dropModel(this.model);
@@ -480,13 +498,12 @@ export class FormController {
     if (this.model) {
       this.model.root.visible = true;
       const F = FORM[this.key];
-      // Phase 5 clips: a clip layer only when one of this form's clips has loaded and the model has a skeleton
-      if (this.model.body && stateIds(F).some(id => resolveClip(id, NO_LIB))) this.clips = new ClipLayer(this.model.body);
+      this.clips = this.clipLayer();
       this.hitA.L = (MOTION[F.hit] || MOTION.ca_hit).L; this.hitA.fn = (MOTION[F.hit] || MOTION.ca_hit).fn; this.hitA.g = MOTION[F.hit]?.g || null;
       this.stunA.L = (MOTION[F.stun] || MOTION.ca_stun).L; this.stunA.fn = (MOTION[F.stun] || MOTION.ca_stun).fn; this.stunA.g = MOTION[F.stun]?.g || null;
       if (!this.st?.dead) this.startAct(F.shiftIn, { next: F.after || null });
     }
-    this.ch.body.visible = !this.model;
+    if (this.ch.body) this.ch.body.visible = !this.model; // (none yet: its model is on its way)
   }
   dropModel(m) { this.ch.root.remove(m.root); m.dispose?.(); }
 

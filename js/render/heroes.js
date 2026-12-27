@@ -15,15 +15,16 @@ import { makeMaterials, makeClassWeapon, equipArmor } from './armory.js';
 import { FormController } from './forms.js';
 import { applyRace, RACES, RACE_OF } from './races.js';
 import { consolidate } from './consolidate.js';
-import { CHAMPION_MODELS, RACE_HEIGHT, championModel, loadChampion, setRetargetSource, analyse, retargetClip } from './champions.js';
-import { preloadCreatures } from './creatures.js';
+import { CHAMPION_MODELS, RACE_HEIGHT, championModel, championState, setRetargetSource, analyse, retargetClip } from './champions.js';
+import { CREATURE_MODELS } from './creatures.js';
+import { PRIO, request, getModel, progressOf, watch } from './modelstore.js';
 import { loadAttackAnims, ANIM_CLIPS, RAW_CLIPS, ATTACK_ANIMS, animSource, loadManifest, MANIFEST, MANIFEST_CLIPS, MANIFEST_RAW, clipMeta, clipSource, attacksFor, idleFor, resolveClip, abilityEntry, setOf, setIsOn, clipOn } from './attack-anims.js';
 import { BowRig, bowEvents } from './bow.js';
 import { GunAim, gunEvents } from './gun.js';
 import { TwoHandReady } from './twohand.js';
 import { AimFix } from './aimfix.js';
 export { ANIM_CLIPS }; // for the test harness (cut times)
-import { validSpec } from '../data/classes.js';
+import { validSpec, specsOf, kit } from '../data/classes.js';
 
 // Rim light for champions: a cheap view-dependent fresnel glow added to the emissive term of any
 // material that defines USE_RIM, so every silhouette reads clearly against the arena at any distance.
@@ -222,7 +223,6 @@ export async function loadHeroAssets(onProgress = () => {}) {
   await Promise.all(jobs);
   // generated champion models (champions.js): retargeted from the UAL-skinned base body; a failed file falls back
   setRetargetSource(GL.Male_Ranger.scene);
-  LOADER = new GLTFLoader(); // champion GLBs stream in afterwards (preloadChampions), so startup stays fast
   // lower-body bone set (pelvis and both legs, recursively)
   const lowerSet = new Set();
   GL.Male_Ranger.scene.traverse(o => { if (o.isBone && LOWER_ROOTS.includes(o.name)) o.traverse(c => { if (c.isBone && !c.name.startsWith('spine') ) lowerSet.add(c.name); }); });
@@ -270,23 +270,54 @@ export async function reloadManifest(url, data) {
   }
   return MANIFEST;
 }
-let LOADER = null;
 let TRIPO_ON_UAL = null;          // retarget of the Tripo animation skeleton onto the UAL body (code-built champions)
 const TRIPO_UAL_CLIPS = {};       // its clips, retargeted once
 const TRIPO_ON = {};              // other animation skeletons (manifest set files) onto the UAL body, by source key
 const has = n => !!CLIPS[n];      // for the manifest's resolve helpers: names this module can play
-// Stream the generated champion models in the background, one at a time, `first` keys first. A champion
-// whose model has not arrived yet is built the old way for that match.
-export async function preloadChampions(first = []) {
-  if (!LOADER) return;
-  // your own champion first, then the pet / shapeshift models (small, and needed the moment a fight starts), then the rest
-  const head = first.filter(k => CHAMPION_MODELS[k]);
-  for (const k of head) await loadChampion(LOADER, k);
-  await loadChampion(LOADER, 'gorilla');
-  await preloadCreatures(LOADER); // Druid Cat / Bear form models
-  for (const k of Object.keys(CHAMPION_MODELS)) if (!head.includes(k)) await loadChampion(LOADER, k);
+// The basics every champion needs (loadHeroAssets), with two more tries when the line fails: without them each
+// champion would be the oldest procedural figure until the page is reloaded. heroesPending: they can still come.
+let basics = 'idle';
+export const heroesPending = () => !ready && basics === 'loading';
+export async function startHeroes(onProgress) {
+  basics = 'loading';
+  for (let i = 0; ; i++) {
+    try { await loadHeroAssets(onProgress); return; }
+    catch (e) { if (i >= 2) { basics = 'failed'; throw e; } console.info('champion basics: trying again', String(e?.message || e?.type || e)); await new Promise(r => setTimeout(r, 700 * (i + 1) ** 2)); }
+  }
 }
-export const loadChampionNow = key => (LOADER ? loadChampion(LOADER, key) : Promise.resolve(null));
+
+// ---- the generated models (modelstore.js). A champion whose model has not arrived yet is a shell (see Character)
+const modelFile = k => !!(CHAMPION_MODELS[k] || CREATURE_MODELS[k]);
+// every model these fighters ({ cls, spec }) can need in a match: their own, their pet's, a druid's forms (the tree and
+// the undead are built in code)
+export function championKeysFor(roster) {
+  const out = new Set();
+  for (const r of roster) {
+    if (!r || !specsOf(r.cls).length) continue;
+    const spec = validSpec(r.cls, r.spec), K = kit(r.cls, spec);
+    out.add(r.cls + ':' + spec);
+    if (K.passive?.pet) out.add(K.passive.pet.kind);
+    if (K.defaultForm) { out.add('cat'); out.add('bear'); }
+  }
+  return [...out].filter(modelFile);
+}
+// Load these models before all others. Resolves (never rejects) when each one is ready to be drawn or given up on;
+// onProgress(0..1) by bytes. Works before loadHeroAssets, so the downloads can start with the page.
+export async function ensureChampions(keys, onProgress) {
+  const L = [...new Set(keys)].filter(modelFile), tell = onProgress && (() => { try { onProgress(progressOf(L)); } catch (e) { console.error(e); } });
+  const stop = tell && watch(tell);
+  try { await Promise.all(L.map((_, i) => request(L[L.length - 1 - i]))); } finally { if (stop) stop(); } // (the last one asked for goes first)
+  if (tell) tell();
+  return { ready: L.filter(getModel), failed: L.filter(k => !getModel(k)) };
+}
+// All models: `first` at once, the others in the background — the pets and forms, the other specs of those classes, the
+// rest. In a match the background downloads one at a time and decodes nothing. Resolves when all are there (or given up).
+export async function preloadChampions(first = []) {
+  const head = first.filter(modelFile), cls = head.map(k => k.split(':')[0]), all = Object.keys(CHAMPION_MODELS);
+  const rest = ['gorilla', ...Object.keys(CREATURE_MODELS), ...all.filter(k => cls.includes(k.split(':')[0])), ...all].filter(k => !head.includes(k));
+  await Promise.all([ensureChampions(head), ...[...new Set(rest)].map(k => request(k, PRIO.BACK))]);
+}
+export const loadChampionNow = key => (modelFile(key) ? request(key) : Promise.resolve(null));
 
 // Base-body heads: keep only triangles skinned to the neck/head so the head can sit on any outfit.
 const HEADS = {};
@@ -657,22 +688,49 @@ function groundVerts(mesh) {
 const _gp = new THREE.Vector3();
 
 // ------------------------------------------------------------------ champion
+// A character whose model is still on its way is a shell: the same object with the same root, answering every call, but
+// without a body (nothing is drawn; world.js shows motes in the class colour). When the model arrives, world.js has it
+// filled in place (fill, then reveal), so whoever holds the character or its root has nothing to swap. The old
+// code-built body appears only when the model was given up on, and is replaced too if the model turns up after all.
+const WAITING = new Set(); // shells, and code-built bodies whose model may still come
+export const waitingChars = () => WAITING;
+export const forgetChar = c => { WAITING.delete(c); }; // it left the scene
+const CARRY = new Set(['form', 'stopT', 'wantYaw', 'lastAb', 'lastBlow', 'pendingHit', 'lastSide', 'onShow']); // what a new body takes over
 export class Character {
   constructor(cls, spec) {
     const lookKey = spec && LOOKS[cls + ':' + spec] ? cls + ':' + spec : cls;
     const look = LOOKS[lookKey] || LOOKS.warrior;
     this.cls = cls; this.spec = spec; this.lookKey = lookKey; this.look = look;
-    // stance set (manifest `sets`) and whether it is on (its idle + an attack have shipped): a set's clips play only then
-    this.set = setOf(cls, spec); this.liveSet = this.set && setIsOn(this.set) ? this.set : null;
-    this.on = id => clipOn(id, this.liveSet);
-    this.idle = idleFor(cls, spec, { has, on: this.on }) || look.idle; // the stance set's idle (animation manifest), else the look's
     this.act = null; this.opacity = 1; this.time = Math.random() * 10; this.side = 0;
     this.root = new THREE.Group();
     // a generated model for this spec (champions.js) replaces body, race and code armor
     let ck = null; try { ck = CHAMPION_MODELS[cls] ? cls : cls + ':' + validSpec(cls, spec); } catch (e) { ck = null; } // pets (gorilla) are keyed by kind
-    const champ = ck && championModel(ck);
     this.race = look.race || RACE_OF[cls] || 'human'; this.raceDef = RACES[this.race] || RACES.human;
-    this.materials = [];
+    this.modelKey = ck; this.built = 0; this.shown = true; // built: how many bodies it has had (fx/trails.js binds again)
+    this.hold = new THREE.Object3D(); this.hold.position.y = 1.4; this.root.add(this.hold); // a shell's hand and weapon tip
+    this.blank();
+    this.base = new Set(Object.keys(this)).add('base');
+    const state = ready ? championState(ck) : 'pending';
+    if (state === 'ready' || this.codeBody(state)) { this.build(); if (state === 'failed') WAITING.add(this); }
+    else { WAITING.add(this); this.showRoot(); }
+  }
+  // no body yet: what the callers may read
+  blank() {
+    this.waiting = true;
+    this.materials = []; this.bones = {}; this.weapons = {}; this.actions = {}; this.sides = {}; this.lw = new Map();
+    this.loco = { name: null, prev: null, fade: 1 }; this.cur = this.act = null; this.deadT = 0;
+    this.focus = this.tipR = this.tipL = this.hold;
+  }
+  // may this one be built in code? (the lost gorilla is a jungle cat instead: minions.js)
+  codeBody(state) { return state === 'none' || (state === 'failed' && this.modelKey !== 'gorilla'); }
+  // the body, from the model if it is there, else from the CC0 parts. The root must stand at the origin, unturned.
+  build(champ = this.modelKey && championModel(this.modelKey)) {
+    const { cls, spec, look } = this;
+    // stance set (manifest `sets`) and whether it is on (its idle + an attack have shipped): a set's clips play only then
+    this.set = setOf(cls, spec); this.liveSet = this.set && setIsOn(this.set) ? this.set : null;
+    this.on = id => clipOn(id, this.liveSet);
+    this.idle = idleFor(cls, spec, { has, on: this.on }) || look.idle; // the stance set's idle (animation manifest), else the look's
+    this.materials = []; this.waiting = false;
     let body;
     if (champ) body = this.buildGenerated(champ, look);
     else {
@@ -795,6 +853,52 @@ export class Character {
     this.tipL = (W.fangL || W.warAxeL || W.stormaxeL || W.runeswordL)?.userData.tip;
     this.tmpQ = new THREE.Quaternion(); this.tmpE = new THREE.Euler();
     this.setLoco(this.idle, 0);
+    this.built++; this.parts = this.root.children.filter(o => o !== this.hold); // (what fill takes away again)
+  }
+
+  // ---- a model that arrives late
+  // 'fill': its model is here now; 'code': given up on, the old body it is; null: nothing to do yet
+  due() {
+    if (!ready) return null;
+    const s = championState(this.modelKey);
+    return s === 'ready' && !this.broken ? 'fill' : this.waiting && this.codeBody(this.broken ? 'failed' : s) ? 'code' : null;
+  }
+  // Build the body now (out of sight until reveal). Everything the body's state machine needs comes back by itself with
+  // the next update (cast, crowd control, movement); a corpse lies there already instead of falling late.
+  fill() {
+    const R = this.root, up = R.parent, P = R.position.clone(), Q = R.quaternion.clone(), dead = this.deadT, a = this.opacity;
+    const kids = R.children.filter(o => o !== this.hold && !this.parts?.includes(o)), code = this.due() !== 'fill';
+    // (built like any other: at the origin, unturned, alone — the grips are solved in world terms, and effects or a
+    // druid's form hanging on the root must not count as parts of the body)
+    if (up) up.remove(R);
+    R.remove(...kids, ...(this.parts || [])); R.position.set(0, 0, 0); R.quaternion.identity();
+    const fresh = () => { R.remove(...R.children.filter(o => o !== this.hold)); for (const k of Object.keys(this)) if (!this.base.has(k) && !CARRY.has(k)) delete this[k]; this.blank(); };
+    try {
+      fresh();
+      try { this.build(code ? null : undefined); }
+      catch (e) { if (code) throw e; console.warn('champion model unusable, using the old body:', this.modelKey, e); fresh(); this.broken = true; this.base.add('broken'); this.build(null); }
+    } finally {
+      R.position.copy(P); R.quaternion.copy(Q); if (kids.length) R.add(...kids); if (up) up.add(R);
+    }
+    if (this.generated || this.broken || championState(this.modelKey) === 'none') WAITING.delete(this);
+    this.opacity = 1; this.setOpacity(a); // (the new materials start opaque: a stealthed enemy must not flash up)
+    if (dead > 0) {
+      const F = this.form, t = this.time; this.form = null; this.die(); this.deadT = 1e-4;
+      this.update(Math.min(dead, 3), { dead: true }); this.form = F; this.time = t; this.deadT = dead;
+    }
+    if (this.form && this.form.model) this.body.visible = false;
+    this.shown = false; this.showRoot();
+  }
+  reveal() { this.shown = true; this.showRoot(); if (this.onShow) { const f = this.onShow; this.onShow = null; f(); } }
+  // drawn: not faded away, and there is something to see (a body, or a druid's form while the body is on its way)
+  showRoot() { this.root.visible = this.opacity > 0.02 && ((!this.waiting && this.shown) || !!(this.form && this.form.model)); }
+  // a shell's frame: time, death and the druid's form go on
+  idleShell(dt, st) {
+    const fk = st.tree ? 'tree' : (st.form || null);
+    if (fk || this.form) (this.form ||= new FormController(this)).update(dt, st, fk);
+    this.time += dt; if (this.stopT > 0) this.stopT -= dt;
+    this.deadT = st.dead ? this.deadT + Math.max(dt, 1e-4) : 0;
+    this.showRoot();
   }
 
   // The weapons' idle grips are set by eye for the hanging idle hand. The Tripo attack motions hold a weapon the real
@@ -1338,6 +1442,7 @@ export class Character {
 
   play(kind, dur = 0.5, hitAt, ability) {
     if (this.form) this.form.play(kind, dur, hitAt, ability); // a druid form plays its own action (forms.js)
+    if (this.waiting) return;
     if (kind === 'flinch') { this.hit(1); return; }
     if (this.deadT > 0) return; // a corpse plays nothing (05 §6: every other action stops)
     if (kind === 'attack' && !ability && R1_PLAY.queue) { const k = this.cur; if (k && !k.out && k.r1 && k.t < k.strikeT) { this.queued = { dur, hitAt, at: this.time }; return; } } // R1: after the ability's strike (update)
@@ -1407,7 +1512,7 @@ export class Character {
   // next clip replaces it (a charge's travel); o.ts: playback rate; o.then: called when it ends (a chain: start → loop);
   // o.fadeOut: 0 for a chain link (the next clip takes over at full weight).
   playClip(name, o = {}) {
-    const clip = this.clip(name); if (!clip || this.deadT > 0) return null;
+    const clip = !this.waiting && this.clip(name); if (!clip || this.deadT > 0) return null;
     const m = clipMeta(name), full = m ? m.layer !== 'upper' && m.layer !== 'additive' : true, legs = !!o.legs && full;
     if (this.cur) this.cur.out = true;
     const mk = a => { a.reset(); a.setLoop(o.loop ? THREE.LoopRepeat : THREE.LoopOnce, o.loop ? Infinity : 1); a.clampWhenFinished = true; a.timeScale = o.ts || 1; a.time = o.t0 || 0; a.play(); return a; };
@@ -1426,6 +1531,7 @@ export class Character {
   // Plays its own clips (05 §6): a dash at rate clip / dur, a charge or leap start → loop until dashEnd. false: none
   // shipped (world.js plays today's Roll / Shield_Dash).
   dashAnim(ab, dur) {
+    if (this.waiting) return true;
     const o = this.abOwn(ab); if (!o || this.deadT > 0) return false;
     const seq = o.charge.some(Boolean) ? o.charge : o.leap.some(Boolean) ? o.leap : null;
     if (seq) {
@@ -1449,12 +1555,12 @@ export class Character {
     else if (this.cur && this.cur.len === Infinity) this.cur.len = this.cur.t + 0.15; // no hit clip: the loop fades out
   }
   // cast interrupted / fizzled (05 §6): the hands fly apart (the pre-loop stops with the cast)
-  interrupted() { const n = this.X('cm_interrupt'); if (n && !this.deadT) this.playClip(n, { kind: 'interrupt' }); }
-  silenced() { const n = this.X('cm_silence_add'); if (n && !this.deadT) this.playAdditive(n); }
+  interrupted() { if (this.waiting) return; const n = this.X('cm_interrupt'); if (n && !this.deadT) this.playClip(n, { kind: 'interrupt' }); }
+  silenced() { if (this.waiting) return; const n = this.X('cm_silence_add'); if (n && !this.deadT) this.playAdditive(n); }
   // the blow that hit this champion last (world.js, from the sim's dmg event): its direction and size choose the
   // reaction and, if it kills, the death (05 §4.2)
   blow(info) { this.lastBlow = { ...info, t: this.time }; }
-  hitAddOn() { return !!this.X('cm_hit_add'); }
+  hitAddOn() { return !this.waiting && !!this.X('cm_hit_add'); }
   die() {
     this.endAction(); this.tr = null; this.cc = null;
     for (const s of this.adds || []) { s.len = 0; s.w = 0; s.a.setEffectiveWeight(0); }
@@ -1467,6 +1573,7 @@ export class Character {
     if (this.deadT > 0 || this.iced) return; // iced (Freezing Trap): no flinch clip, no jolt — the pose holds
     if (info && info.tick) return; // DoT / HoT / zone ticks: no body reaction (05 §6)
     if (this.form) this.form.hit(strength); // the form flinches too (additive, also during its attacks)
+    if (this.waiting) return;
     this.hitT = 0.3; this.hitBig = strength >= 2 ? 1 : 0;
     if (!this.cur || this.cur.kind === 'hit') {
       const heavy = (info ? info.heavy : strength >= 2) && this.X('cm_hit_heavy');
@@ -1484,7 +1591,7 @@ export class Character {
   }
 
   hitStop(t) { const k = this.cur; if (R1_PLAY.stopGuard && k && !k.out && k.strikeT != null && k.t < k.strikeT - 0.04) return; this.stopT = Math.max(this.stopT || 0, t); } // (R1_PLAY)
-  hasAbilityClip(ab) { return !!this.abOwn(ab)?.release; } // this ability's own clip has shipped (world.js)
+  hasAbilityClip(ab) { return !this.waiting && !!this.abOwn(ab)?.release; } // this ability's own clip has shipped (world.js)
   flash(k = 1) { if (this.form) this.form.flash(k); if (this.flashMats && this.opacity > 0.9) this.flashK = Math.max(this.flashK || 0, k); }
 
   setOpacity(a) {
@@ -1508,13 +1615,15 @@ export class Character {
       m.depthWrite = a > 0.99 && !m.userData.baseTransparent;
     }
     if (this.form) this.form.setOpacity(a); // a druid form fades with the champion
-    this.root.visible = a > 0.02;
+    this.showRoot();
   }
 
   // st: { speed, v (m/s), back, strafe, moveAng (movement − facing, rad, + = left), yaw, y, vy, air, wantMove (a move key
   //       is held: root struggle), casting, castProgress, castAb, stunned, disoriented, dead, victory, defeat, tempest,
   //       buffs, form, tree }
   update(dt, st = {}) {
+    if (this.waiting) { this.idleShell(dt, st); return; }
+    if (!this.shown) this.showRoot();
     // Druid shapeshift (cat / bear) and Tree of Life: forms.js swaps the humanoid for the form's model (cover burst,
     // shift-in) and runs the form's own state machine; it takes this.stopT's hit-stop slow-down like the body below
     const fk = st.tree ? 'tree' : (st.form || null);

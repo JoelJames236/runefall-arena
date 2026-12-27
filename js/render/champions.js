@@ -17,6 +17,7 @@
 // against the UAL body (palms down), not the clip's own source: the stance-set clips were tuned on the palms-down
 // paladin, and their master skeleton has thumbs-up hands (aligning to it turned every hand ~100° in those clips).
 import * as THREE from 'three';
+import { define, request, getModel, stateOf } from './modelstore.js';
 
 // spec key -> GLB (relative to assets/models/champions/). Missing / failed files fall back to the old champion.
 export const CHAMPION_MODELS = {
@@ -66,31 +67,11 @@ export const V2_PREVIEW = (() => {
   return want;
 })();
 
-const loaded = {};   // key -> { scene, clips, remodel, A, fit } once loaded, null if failed
-const pending = {};
-
 export const DISABLED = new Set(); // keys forced back to the code-built champion (viewer comparison)
 // render layer of the champions' shadow proxies (LOD2 of an assembled model): drawn only into the sun's shadow map
 // (World enables it on every shadow-casting light's shadow camera; the main camera never renders it)
 export const SHADOW_LAYER = 5;
 
-// Shipped champions are compressed by tools/glb-compress.mjs: KTX2 textures (KHR_texture_basisu) and meshopt
-// geometry (EXT_meshopt_compression, KHR_mesh_quantization). The decoders come from the same CDN path as three; the
-// KTX2 transcoder picks the GPU's formats from a throwaway WebGL2 context (same GPU and browser as the game's).
-function prepareLoader(loader) {
-  if (loader.__remodel) return loader.__remodel;
-  return (loader.__remodel = (async () => {
-    try {
-      const [{ KTX2Loader }, { MeshoptDecoder }] = await Promise.all([import('three/addons/loaders/KTX2Loader.js'), import('three/addons/libs/meshopt_decoder.module.js')]);
-      let base = 'https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/';
-      try { base = import.meta.resolve('three/addons/'); } catch (e) { /* older browsers: the pinned CDN path */ }
-      const ktx2 = new KTX2Loader().setTranscoderPath(new URL('libs/basis/', base).href);
-      const gl = document.createElement('canvas').getContext('webgl2');
-      ktx2.detectSupport({ extensions: { has: n => !!(gl && gl.getExtension(n)), get: n => gl && gl.getExtension(n) } });
-      loader.setKTX2Loader(ktx2); loader.setMeshoptDecoder(MeshoptDecoder);
-    } catch (e) { console.warn('KTX2 / meshopt decoders unavailable: compressed champion models fall back to the code-built ones', e); }
-  })());
-}
 // LOD meshes of an assembled model (assemble-champion --lods → asset.extras.remodel.lods): LOD0 shown and kept out
 // of the shadow pass (userData.noShadow), the middle LODs hidden (the 5v5 distance switch shows them), the last one
 // is the shadow proxy on SHADOW_LAYER
@@ -106,21 +87,18 @@ function markLods(scene, r) {
     else m.visible = false;
   });
 }
-export const championModel = key => (DISABLED.has(key) ? null : loaded[key] || null);
-
-export function loadChampion(loader, key) {
-  if (!key || !CHAMPION_MODELS[key]) return Promise.resolve(null);
-  if (key in loaded) return Promise.resolve(loaded[key]);
-  if (pending[key]) return pending[key];
-  pending[key] = prepareLoader(loader).then(() => new Promise(res => loader.load(DIR + CHAMPION_MODELS[key], g => {
-    // assembled champions (tools/assemble-champion.mjs) carry their items merged into the skin on socket joints:
-    // asset.extras.remodel = { key, bodyHeightScene, metresPerUnit, items: [{ name, socket, file, tris }], sockets, lods? }
-    const r = g.asset?.extras?.remodel;
-    if (r && typeof r === 'object') markLods(g.scene, r);
-    loaded[key] = { scene: g.scene, clips: {}, remodel: r && typeof r === 'object' ? r : null }; res(loaded[key]);
-  }, undefined, err => { console.warn('champion model failed, using fallback:', key, err); loaded[key] = null; res(null); })));
-  return pending[key];
-}
+// Loading (modelstore.js: parallel, by priority, with retries). A model's value: { scene, clips, remodel, A, fit … }
+for (const key of Object.keys(CHAMPION_MODELS)) define(key, () => DIR + CHAMPION_MODELS[key], g => {
+  // assembled champions (tools/assemble-champion.mjs) carry their items merged into the skin on socket joints:
+  // asset.extras.remodel = { key, bodyHeightScene, metresPerUnit, items: [{ name, socket, file, tris }], sockets, lods? }
+  const r = g.asset?.extras?.remodel;
+  if (r && typeof r === 'object') markLods(g.scene, r);
+  return { scene: g.scene, clips: {}, remodel: r && typeof r === 'object' ? r : null };
+});
+export const championModel = key => (DISABLED.has(key) ? null : getModel(key));
+// 'ready' | 'pending' (its model can still come) | 'failed' (given up on) | 'none' (built in code by design)
+export const championState = key => (!CHAMPION_MODELS[key] || DISABLED.has(key) ? 'none' : stateOf(key));
+export function loadChampion(_loader, key) { return CHAMPION_MODELS[key] ? request(key) : Promise.resolve(null); } // (now, before everything else)
 
 // ------------------------------------------------------------------ rest-pose analysis
 const lc = s => s.toLowerCase();

@@ -14,6 +14,7 @@
 // own rest frame, so the gait code is the same for any rig orientation.
 import * as THREE from 'three';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
+import { define, request, getModel, stateOf, PRIO } from './modelstore.js';
 
 // kind -> GLB (relative to assets/models/creatures/). Missing / failed files fall back to beasts.js.
 export const CREATURE_MODELS = { cat: 'druid_cat.glb', bear: 'druid_bear.glb' };
@@ -23,20 +24,14 @@ const HEIGHT = { cat: 1.25, bear: 1.75 };
 // yaw (radians, + = to its left) on neck and head brings the face back in line with the body.
 export const HEAD_FIX = { cat: -1.4, bear: 0 };
 const DIR = 'assets/models/creatures/';
-const loaded = {}, pending = {};
-
-export const creatureModel = kind => loaded[kind] || null;
-export function loadCreature(loader, kind) {
-  if (!CREATURE_MODELS[kind]) return Promise.resolve(null);
-  if (kind in loaded) return Promise.resolve(loaded[kind]);
-  if (pending[kind]) return pending[kind];
-  return (pending[kind] = new Promise(res => loader.load(DIR + CREATURE_MODELS[kind], g => {
-    try { loaded[kind] = { scene: g.scene, rig: readRig(g.scene) }; }
-    catch (e) { console.warn('creature rig not understood, using the code-built beast:', kind, e); loaded[kind] = null; }
-    res(loaded[kind]);
-  }, undefined, err => { console.warn('creature model failed, using the code-built beast:', kind, err); loaded[kind] = null; res(null); })));
-}
-export async function preloadCreatures(loader) { for (const k of Object.keys(CREATURE_MODELS)) await loadCreature(loader, k); }
+// loading: modelstore.js. A value: { scene, rig }; a rig that isn't understood never will be (no more tries)
+for (const kind of Object.keys(CREATURE_MODELS)) define(kind, () => DIR + CREATURE_MODELS[kind], g => {
+  try { return { scene: g.scene, rig: readRig(g.scene) }; } catch (e) { throw Object.assign(e, { missing: true }); }
+});
+export const creatureModel = kind => getModel(kind);
+export const creatureState = kind => (CREATURE_MODELS[kind] ? stateOf(kind) : 'failed'); // 'ready' | 'pending' | 'failed'
+export function loadCreature(_loader, kind) { return CREATURE_MODELS[kind] ? request(kind) : Promise.resolve(null); }
+export function preloadCreatures() { return Promise.all(Object.keys(CREATURE_MODELS).map(k => request(k, PRIO.BACK))); }
 
 // ------------------------------------------------------------------ rig analysis (on the loaded scene, once)
 function readRig(scene) {
@@ -102,7 +97,7 @@ const mapNames = legs => Object.fromEntries(Object.entries(legs).map(([k, c]) =>
 // ------------------------------------------------------------------ instances
 const _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _e = new THREE.Euler();
 export function makeCreature(kind) {
-  const src = loaded[kind]; if (!src) return null;
+  const src = getModel(kind); if (!src) return null;
   const R = src.rig, body = SkeletonUtils.clone(src.scene);
   const bones = {}; body.traverse(o => { if (o.isBone) bones[o.name] = o; if (o.isMesh) { o.frustumCulled = false; o.castShadow = true; o.receiveShadow = true; o.material = o.material.clone(); } });
   // the model faces +Z in the game: turn it from the way it was generated
