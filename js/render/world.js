@@ -34,14 +34,19 @@ import { installFxDebug } from './fx/debug.js';
 import { SpellFX } from './fx/spells.js';
 import { makeMinion } from './minions.js';
 import { Character as ProcCharacter } from './characters.js';
-import { Character as HeroCharacter, heroesReady } from './heroes.js';
-import { SHADOW_LAYER } from './champions.js';
-// realistic rigged champions when their assets loaded, procedural fallback otherwise
-const makeChar = (cls, spec) => heroesReady() ? new HeroCharacter(cls, spec) : new ProcCharacter(cls);
+import { Character as HeroCharacter, heroesReady, heroesPending, ensureChampions, championKeysFor, waitingChars, forgetChar } from './heroes.js';
+import { SHADOW_LAYER, championState, championModel } from './champions.js';
+import { focus, setBusy, motes } from './modelstore.js';
+// realistic rigged champions when their assets loaded (or still can: a shell then), procedural fallback otherwise
+const makeChar = (cls, spec) => heroesReady() || heroesPending() ? new HeroCharacter(cls, spec) : new ProcCharacter(cls);
+// the main menu's champions: class, x, z, yaw
+const MENU_LINE = [['warrior', -2.2, -3.5, 0], ['priest', 2.2, -4.5, 0], ['mage', 2.2, 3.5, Math.PI], ['rogue', -2.2, 4.2, Math.PI]];
+export const menuChampionKeys = own => championKeysFor([own, ...MENU_LINE.map(([cls]) => ({ cls }))]); // own: { cls, spec } goes first
 // undead summons (ghoul, abomination) are rigged champions with a minion look; null until assets load
 const makeHumanoidMinion = kind => { if (!heroesReady()) return null; try { const c = new HeroCharacter(kind); let prev = false; return { root: c.root, char: c, update: (dt, m) => { if (m.atk && !prev) c.play('attack', 0.6); prev = m.atk; c.update(dt, { speed: m.moving ? (kind === 'gorilla' ? 1.0 : 0.7) : 0 }); } }; } catch (e) { console.warn('minion model', e); return null; } };
 import { PILLARS, BRIDGE, archY, floorAt, hasBuff, angleDiff, currentMap, pointBlocked, meleeHitT, strikeDelayFor } from '../sim/sim.js';
 // height for ground rings: on a sloped ramp lift them so the flat ring isn't half buried
+const _arr = new THREE.Vector3();
 const PREVIEW_Z = 10; // class-screen model stands here (the arena centre is under the bridge)
 // default light and air; an arena overrides any of these with arena.env (see World.applyEnv)
 const SUN_POS = new THREE.Vector3(-40, 32, 34);
@@ -243,6 +248,8 @@ export class World {
   }
 
   clearChars() {
+    for (const c of [...this.chars, this.preview.char]) if (c) forgetChar(c); // a model that comes too late fills nobody
+    this.arrivals = [];
     for (const c of this.chars) if (c) this.scene.remove(c.root);
     for (const r of this.rings || []) this.scene.remove(r);
     this.chars = []; this.rings = [];
@@ -254,9 +261,58 @@ export class World {
     this.fx.clearAll();
   }
 
+  // ---- champions whose model arrives while they are on stage (heroes.js shells)
+  // Until then motes in the class colour rise where the champion stands. The arrival is spread over frames, so that it
+  // never holds one up: a texture upload per frame, then the body (out of sight), its shaders compiled, then it appears.
+  // One arrival's work per frame, the champion nearest to the camera first.
+  pumpArrivals(dt) {
+    const W = waitingChars(), A = this.arrivals || (this.arrivals = []);
+    if (!W.size && !A.length) return;
+    let next = null, best = Infinity;
+    for (const c of W) {
+      if (!c.root.parent) continue;
+      const p = c.root.getWorldPosition(_arr);
+      if (c.waiting && c.opacity > 0.9 && !(c.deadT > 0) && !c.form?.model && championState(c.modelKey) !== 'failed') motes(this.vfx, p.x, p.y, p.z, this.classHex(c.cls), dt);
+      if (A.some(a => a.c === c) || !c.due()) continue;
+      const d = p.distanceToSquared(this.camera.position); if (d < best) { best = d; next = c; }
+    }
+    // appear once the shaders are linked (at the latest after 4 s: then the first frame waits for them, as it always did)
+    for (const a of A) if (a.mats && ((a.t += dt) > 4 || this.linked(a.mats))) { a.done = true; a.c.reveal(); this.arrivalFx(a.c); }
+    this.arrivals = A.filter(a => !a.done);
+    let a = this.arrivals.find(a => !a.mats);
+    if (!a && next) {
+      const tex = new Set(), M = next.due() === 'fill' && championModel(next.modelKey);
+      if (M) M.scene.traverse(o => { if (o.material) for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'aoMap']) if (o.material[k]) tex.add(o.material[k]); });
+      this.arrivals.push(a = { c: next, tex: [...tex], mats: null, t: 0 });
+    }
+    if (!a) return;
+    if (a.tex.length) { this.renderer.initTexture(a.tex.pop()); return; }
+    a.mats = new Set();
+    try { a.c.fill(); a.mats = this.compileChar(a.c); }
+    catch (e) { console.error('champion could not be built', a.c.modelKey, e); forgetChar(a.c); a.done = true; }
+  }
+  // the shaders of one champion as the scene draws it, and faded in a match (the first stealth / death must not wait)
+  compileChar(c) {
+    const R = this.renderer, was = R.getRenderTarget(), at = c.opacity;
+    if (this.useBloom) R.setRenderTarget(this.composer.renderTarget1); // (materials compile differently for the screen)
+    try {
+      if (this.mode === 'game' && at > 0.99) { c.setOpacity(0.5); R.compile(c.root, this.camera, this.scene); c.setOpacity(at); }
+      return R.compile(c.root, this.camera, this.scene);
+    } finally { R.setRenderTarget(was); }
+  }
+  linked(mats) { for (const m of mats) { const p = this.renderer.properties.get(m).currentProgram; if (p && !p.isReady()) return false; } return true; }
+  arrivalFx(c) {
+    if (!(c.opacity > 0.9) || c.deadT > 0 || c.form?.model) return;
+    const p = c.root.getWorldPosition(_arr);
+    this.vfx.burst(p.x, p.y + 1, p.z, [this.classHex(c.cls), 0xffffff], 14, 2.2, 0.55, 0.2, { up: 0.8 });
+  }
+  classHex(cls) { return new THREE.Color(CLASSES[cls]?.color || '#9be36a').getHex(); }
+
   // specs: [{ cls, team }] — one entry per fighter (index = fighter id)
   setFighters(specs, myId) {
     this.clearChars();
+    const keys = championKeysFor([specs[myId], ...specs]); // (mine first)
+    setBusy('match'); focus(keys); ensureChampions(keys);
     const myTeam = specs[myId]?.team ?? 0;
     this.chars = specs.map(s => makeChar(s.cls, s.spec));
     for (const c of this.chars) this.scene.add(c.root);
@@ -296,20 +352,26 @@ export class World {
     this.mode = 'menu';
     this.clearChars();
     if (this.selRing) { this.scene.remove(this.selRing, this.friendRing); }
-    const line = [['warrior', -2.2, -3.5, 0], ['priest', 2.2, -4.5, 0], ['mage', 2.2, 3.5, Math.PI], ['rogue', -2.2, 4.2, Math.PI]];
-    this.chars = line.map(([cls, x, z, yaw]) => { const c = makeChar(cls); c.root.position.set(x, 0, z); c.root.rotation.y = yaw; this.scene.add(c.root); return c; });
+    setBusy('free'); ensureChampions(menuChampionKeys());
+    this.chars = MENU_LINE.map(([cls, x, z, yaw]) => { const c = makeChar(cls); c.root.position.set(x, 0, z); c.root.rotation.y = yaw; this.scene.add(c.root); return c; });
     this.menuT = 0;
   }
 
   showPreview(cls, spec) {
     this.mode = 'preview';
     this.clearChars();
+    const keys = championKeysFor([{ cls, spec }]);
+    setBusy('free'); focus(keys); ensureChampions(keys); // (the latest click goes before everything else)
     const c = makeChar(cls, spec);
     c.root.position.set(0, 0, PREVIEW_Z); // class-screen stage, in front of the bridge
     this.scene.add(c.root);
     this.preview.char = c; this.preview.form = kit(cls, spec).defaultForm; // Feral Druid previews in cat form
     this.preview.yaw = 0.5;
-    c.play('raise', 0.9);
+    // its entrance (when its model is still on its way: as it appears)
+    if (c.waiting) c.onShow = () => this.greet(cls); else this.greet(cls);
+  }
+  greet(cls) {
+    this.preview.char.play('raise', 0.9);
     this.vfx.burst(0, 1, PREVIEW_Z, [CLASSES[cls].color === undefined ? 0xffffff : new THREE.Color(CLASSES[cls].color).getHex(), 0xffffff], 18, 3, 0.7, 0.25, { up: 1 });
     this.vfx.groundRing(0, PREVIEW_Z, new THREE.Color(CLASSES[cls].color).getHex(), 0.5, 2.4, 0.8, 0.08, 0.6);
   }
@@ -606,6 +668,7 @@ export class World {
 
   render(dt) {
     this.time += dt;
+    this.pumpArrivals(dt);
     this.arena.update(dt, this.vfx);
     // the main menu's sidebar covers the left of the screen: centre the scene in what is left of it
     const off = this.mode === 'menu' ? (this.menuShift || 0) : 0;

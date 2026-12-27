@@ -3,6 +3,7 @@
 // pooled shared geometries for mesh effects, projectile visuals, casting circles,
 // telegraphs, auras and per-school impact effects.
 import * as THREE from 'three';
+import { loadGlb } from './modelstore.js';
 
 const tmpC = new THREE.Color();
 const V3 = new THREE.Vector3();
@@ -181,11 +182,11 @@ export class VFX {
     // the Beastmaster's arrow (assets/models/items/arrow.glb, 69 tris, the one nocked on its bow): flying 'arrow'
     // projectiles are drawn with it once it has loaded (until then, or without it, the glowing shard)
     this.arrowItem = null;
-    import('three/addons/loaders/GLTFLoader.js').then(({ GLTFLoader }) => new GLTFLoader().load('assets/models/items/arrow.glb', g => {
-      let mesh = null; g.scene.traverse(o => { if (!mesh && o.isMesh) mesh = o; });
+    loadGlb('assets/models/items/arrow.glb').then(g => {
+      let mesh = null; if (!g) return; g.scene.traverse(o => { if (!mesh && o.isMesh) mesh = o; });
       const tip = g.scene.getObjectByName('tip');
       if (mesh) this.arrowItem = { geometry: mesh.geometry, material: mesh.material, len: tip ? tip.position.y : 0.85 };
-    }, undefined, () => {})).catch(() => {});
+    });
   }
   // a flying arrow: the item model with its tip at the group's origin, the shaft behind it along −Z (the group looks
   // along its flight); its own material copy (the projectile cleanup disposes materials)
